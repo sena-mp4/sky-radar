@@ -57,6 +57,11 @@ body {
   cursor: grabbing;
 }
 
+#sky-canvas.pointer-locked,
+#sky-canvas.pointer-locked:active {
+  cursor: none;
+}
+
 #sky-overlay {
   position: fixed;
   inset: 0;

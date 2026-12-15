@@ -163,6 +163,7 @@ function getIssRenderSample(): IssRenderSample | null {
 function resetActiveCamera(): void {
   heldFlightKeys.clear();
   holdThrustDir = 0;
+  exitFlightPointerLock();
   if (state.cameraMode === 'orbit') {
     state.orbitCamera.latDeg = clamp(state.location.lat, -82, 82);
     state.orbitCamera.lonDeg = normalizeLongitudeDeg(state.location.lon);
@@ -188,6 +189,7 @@ function setCameraMode(mode: CameraMode): void {
   state.selectedId = null;
   if (mode === 'surface') {
     state.flightCamera.freeFlight = false;
+    exitFlightPointerLock();
   }
   renderer.requestRender();
   syncHud();
@@ -342,6 +344,34 @@ function scheduleFlightTick(): void {
   });
 }
 
+function isFlightPointerLocked(): boolean {
+  return document.pointerLockElement === canvas;
+}
+
+function requestFlightPointerLock(): void {
+  if (state.cameraMode !== 'orbit' || !state.flightCamera.freeFlight) return;
+  if (document.pointerLockElement === canvas) return;
+  if (typeof canvas.requestPointerLock !== 'function') return;
+  try {
+    const res = canvas.requestPointerLock() as unknown as Promise<void> | undefined;
+    if (res && typeof res.catch === 'function') {
+      res.catch(() => {});
+    }
+  } catch {
+    // Ignore browser pointer lock cooldown or user gesture restrictions
+  }
+}
+
+function exitFlightPointerLock(): void {
+  if (document.pointerLockElement !== canvas) return;
+  if (typeof document.exitPointerLock !== 'function') return;
+  try {
+    document.exitPointerLock();
+  } catch {
+    // Ignore
+  }
+}
+
 function ensureFreeFlightEnabled(): void {
   if (!state.flightCamera.freeFlight) {
     state.flightCamera = createFlightStateFromOrbit(
@@ -395,8 +425,10 @@ const hud = new SkyHud(hudRoot, {
       state.flightCamera.vel = { x: 0, y: 0, z: 0 };
       heldFlightKeys.clear();
       holdThrustDir = 0;
+      exitFlightPointerLock();
     } else {
       ensureFreeFlightEnabled();
+      requestFlightPointerLock();
     }
     renderer.requestRender();
     syncHud();
@@ -444,6 +476,7 @@ const hud = new SkyHud(hudRoot, {
       } else {
         state.cameraMode = 'orbit';
         state.flightCamera.freeFlight = false;
+        exitFlightPointerLock();
         state.orbitCamera.latDeg = clamp(ast.subLatDeg, -82, 82);
         state.orbitCamera.lonDeg = normalizeLongitudeDeg(ast.subLonDeg);
         state.orbitCamera.distance = clamp(
@@ -462,6 +495,7 @@ const hud = new SkyHud(hudRoot, {
     heldFlightKeys.clear();
     holdThrustDir = 0;
     state.flightCamera.freeFlight = false;
+    exitFlightPointerLock();
     state.cameraMode = 'surface';
     state.selectedId = target.id;
     state.surfaceCamera.azimuthDeg = normalizeAzimuthDeg(target.azimuth);
@@ -472,6 +506,7 @@ const hud = new SkyHud(hudRoot, {
   },
   onSlewOrbitToTarget: (target) => {
     state.flightCamera.freeFlight = false;
+    exitFlightPointerLock();
     if (target.subLatDeg !== undefined && target.subLonDeg !== undefined) {
       state.orbitCamera.latDeg = clamp(target.subLatDeg, -82, 82);
       state.orbitCamera.lonDeg = normalizeLongitudeDeg(target.subLonDeg);
@@ -533,6 +568,9 @@ const hud = new SkyHud(hudRoot, {
   },
   onToggleDrawer: (drawer) => {
     state.activeDrawer = state.activeDrawer === drawer ? 'none' : drawer;
+    if (state.activeDrawer !== 'none') {
+      exitFlightPointerLock();
+    }
     syncHud();
   },
   onCloseDrawer: () => {
@@ -621,7 +659,56 @@ function getPointersSummary(): {
   return { center: { x, y }, dist };
 }
 
+document.addEventListener('pointerlockchange', () => {
+  const locked = isFlightPointerLocked();
+  canvas.classList.toggle('pointer-locked', locked);
+  activePointers.clear();
+  lastCenter = null;
+  lastPinchDist = null;
+  dragMoved = false;
+  if (!locked) {
+    heldFlightKeys.clear();
+    holdThrustDir = 0;
+  }
+  syncHud();
+});
+
+document.addEventListener('mousemove', (e) => {
+  if (!isFlightPointerLocked() || state.cameraMode !== 'orbit' || !state.flightCamera.freeFlight) {
+    return;
+  }
+  const dx = clamp(e.movementX, -220, 220);
+  const dy = clamp(e.movementY, -220, 220);
+  if (dx === 0 && dy === 0) return;
+  state.flightCamera.yawRad += dx * 0.0024;
+  state.flightCamera.pitchRad = clampFlightPitch(
+    state.flightCamera.pitchRad - dy * 0.0024,
+  );
+  renderer.requestRender();
+});
+
 canvas.addEventListener('pointerdown', (e) => {
+  if (isFlightPointerLocked()) {
+    const hit = findClosestTarget(
+      window.innerWidth / 2,
+      window.innerHeight / 2,
+      state.targets,
+      36,
+    );
+    state.selectedId = hit ? hit.id : null;
+    renderer.requestRender();
+    syncHud();
+    return;
+  }
+  if (
+    e.pointerType === 'mouse' &&
+    e.button === 0 &&
+    state.cameraMode === 'orbit' &&
+    state.flightCamera.freeFlight &&
+    state.activeDrawer === 'none'
+  ) {
+    requestFlightPointerLock();
+  }
   activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (activePointers.size === 1) {
     dragMoved = false;
@@ -633,6 +720,7 @@ canvas.addEventListener('pointerdown', (e) => {
 });
 
 canvas.addEventListener('pointermove', (e) => {
+  if (isFlightPointerLocked()) return;
   if (!activePointers.has(e.pointerId)) return;
   activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
@@ -698,6 +786,7 @@ canvas.addEventListener('pointermove', (e) => {
 });
 
 function handlePointerEnd(e: PointerEvent): void {
+  if (isFlightPointerLocked()) return;
   const wasSingleTap = activePointers.size === 1 && !dragMoved;
   activePointers.delete(e.pointerId);
 
@@ -790,9 +879,14 @@ window.addEventListener('keydown', (e) => {
     }
     if (FLIGHT_KEY_CODES.has(e.code)) {
       e.preventDefault();
+      const wasFreeFlight = state.flightCamera.freeFlight;
       ensureFreeFlightEnabled();
+      requestFlightPointerLock();
       heldFlightKeys.add(e.code);
       scheduleFlightTick();
+      if (!wasFreeFlight) {
+        syncHud();
+      }
       return;
     }
   }

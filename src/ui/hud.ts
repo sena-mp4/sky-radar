@@ -756,7 +756,7 @@ export class SkyHud {
     this.elFlightToggleBtn.classList.toggle('active', isFreeFlight);
     this.elFlightToggleBtn.textContent = isFreeFlight ? 'ÓRBITA FIXA' : 'VOO LIVRE';
     this.elFlightHint.textContent = isFreeFlight
-      ? 'VOO LIVRE ATIVO · WASD VOAR · Q/E ALT · SHIFT BOOST · R RESET'
+      ? 'VOO LIVRE ATIVO · WASD VOAR · MOUSE MIRAR · Q/E ALT · SHIFT BOOST · ESC SOLTAR MOUSE'
       : 'WASD VOAR · Q/E ALT · SHIFT BOOST · ARRASTE GIRAR · R ÓRBITA';
 
     this.elModeOrbitBtn.classList.toggle('active', isOrbit);
