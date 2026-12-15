@@ -1,3 +1,4 @@
+import { CameraMode } from '../astronomy/globeMath';
 import { HitTarget } from '../astronomy/projection';
 import { SatelliteLookAngles } from '../astronomy/satelliteMath';
 import { azimuthToCardinal, ObserverLocation } from '../astronomy/skyMath';
@@ -7,6 +8,7 @@ import { AsteroidsFeed, IssFeedState } from '../services/spaceFeeds';
 export type ActiveDrawer = 'none' | 'location' | 'iss' | 'asteroids';
 
 export interface HudCallbacks {
+  onSetCameraMode: (mode: CameraMode) => void;
   onToggleConstellations: () => void;
   onToggleLabels: () => void;
   onResetView: () => void;
@@ -27,6 +29,7 @@ export interface HudState {
   sliderHours: number;
   location: ObserverLocation;
   geoStatus: string | null;
+  cameraMode: CameraMode;
   showConstellations: boolean;
   showLabels: boolean;
   selectedTarget: HitTarget | null;
@@ -38,6 +41,8 @@ export interface HudState {
 
 const ICONS = {
   radar: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.5" stroke-opacity="0.65"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/><circle cx="16.5" cy="7.5" r="1.2" fill="currentColor" stroke="none"/></svg>`,
+  globe: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4.2" ry="9"/><path d="M3.5 9.5h17M3.5 14.5h17"/></svg>`,
+  horizon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17h18"/><path d="M6 17a6 6 0 0 1 12 0"/><circle cx="12" cy="7" r="1.3" fill="currentColor" stroke="none"/></svg>`,
   pin: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-6-5.3-6-10.5a6 6 0 1 1 12 0C18 15.7 12 21 12 21Z"/><circle cx="12" cy="10.5" r="2"/></svg>`,
   constellations: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="7" r="1.4" fill="currentColor"/><circle cx="17" cy="6" r="1.4" fill="currentColor"/><circle cx="13" cy="13" r="1.4" fill="currentColor"/><circle cx="7" cy="18" r="1.4" fill="currentColor"/><circle cx="18" cy="17" r="1.4" fill="currentColor"/><path d="M6 7l11-1-4 7-6 5m6-5 5 4"/></svg>`,
   tag: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2"/><path d="M12 4v16"/><path d="M9 20h6"/></svg>`,
@@ -71,6 +76,8 @@ export class SkyHud {
 
   private elLocationBtn!: HTMLButtonElement;
   private elLocationLabel!: HTMLElement;
+  private elModeOrbitBtn!: HTMLButtonElement;
+  private elModeSurfaceBtn!: HTMLButtonElement;
   private elConstBtn!: HTMLButtonElement;
   private elLabelsBtn!: HTMLButtonElement;
   private elIssBtn!: HTMLButtonElement;
@@ -112,6 +119,15 @@ export class SkyHud {
         </div>
 
         <nav class="glass-pill toolbar-pill" aria-label="Ferramentas do céu">
+          <button type="button" class="pill-btn" id="btn-mode-orbit" aria-label="Modo Órbita" title="Modo Órbita — Globo 3D (V)">
+            <span class="btn-icon">${ICONS.globe}</span>
+            <span class="btn-label">Órbita</span>
+          </button>
+          <button type="button" class="pill-btn" id="btn-mode-surface" aria-label="Modo Superfície" title="Modo Superfície — Céu 360° da sua cidade (V)">
+            <span class="btn-icon">${ICONS.horizon}</span>
+            <span class="btn-label">Superfície</span>
+          </button>
+          <span class="pill-sep" aria-hidden="true"></span>
           <button type="button" class="pill-btn" id="btn-constellations" aria-label="Alternar constelações" title="Constelações (C)">
             <span class="btn-icon">${ICONS.constellations}</span>
             <span class="btn-label">Constelações</span>
@@ -212,13 +228,15 @@ export class SkyHud {
           </div>
         </div>
         <p class="credits-line">
-          astronomy-engine (MIT) · Catálogo estelar (CC BY-SA 4.0) · NASA Open Data (projeto independente) · Localização 100% local
+          Three.js (MIT) · astronomy-engine (MIT) · Catálogo estelar (CC BY-SA 4.0) · Natural Earth (domínio público) · NASA Open Data (projeto independente) · Localização 100% local
         </p>
       </footer>
     `;
 
     this.elLocationBtn = this.root.querySelector('#btn-location')!;
     this.elLocationLabel = this.root.querySelector('#location-label')!;
+    this.elModeOrbitBtn = this.root.querySelector('#btn-mode-orbit')!;
+    this.elModeSurfaceBtn = this.root.querySelector('#btn-mode-surface')!;
     this.elConstBtn = this.root.querySelector('#btn-constellations')!;
     this.elLabelsBtn = this.root.querySelector('#btn-labels')!;
     this.elIssBtn = this.root.querySelector('#btn-iss')!;
@@ -242,6 +260,8 @@ export class SkyHud {
     this.elIssBtn.addEventListener('click', () => this.callbacks.onToggleDrawer('iss'));
     this.elAstBtn.addEventListener('click', () => this.callbacks.onToggleDrawer('asteroids'));
 
+    this.elModeOrbitBtn.addEventListener('click', () => this.callbacks.onSetCameraMode('orbit'));
+    this.elModeSurfaceBtn.addEventListener('click', () => this.callbacks.onSetCameraMode('surface'));
     this.elConstBtn.addEventListener('click', () => this.callbacks.onToggleConstellations());
     this.elLabelsBtn.addEventListener('click', () => this.callbacks.onToggleLabels());
     this.root.querySelector('#btn-reset-view')!.addEventListener('click', () => this.callbacks.onResetView());
@@ -296,6 +316,11 @@ export class SkyHud {
 
   public update(state: HudState): void {
     this.elLocationLabel.textContent = state.location.name;
+    const isOrbit = state.cameraMode === 'orbit';
+    this.elModeOrbitBtn.classList.toggle('active', isOrbit);
+    this.elModeOrbitBtn.setAttribute('aria-pressed', String(isOrbit));
+    this.elModeSurfaceBtn.classList.toggle('active', !isOrbit);
+    this.elModeSurfaceBtn.setAttribute('aria-pressed', String(!isOrbit));
     this.elConstBtn.classList.toggle('active', state.showConstellations);
     this.elConstBtn.setAttribute('aria-pressed', String(state.showConstellations));
     this.elLabelsBtn.classList.toggle('active', state.showLabels);

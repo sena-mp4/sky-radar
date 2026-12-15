@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sky-radar-v1';
+const CACHE_NAME = 'sky-radar-v2';
 const STATIC_ASSETS = [
   './',
   './index.html',
@@ -6,6 +6,7 @@ const STATIC_ASSETS = [
   './icons/icon.svg',
   './data/stars.json',
   './data/constellations.json',
+  './data/coastlines.json',
   './data/asteroids.json',
 ];
 

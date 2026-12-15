@@ -1,10 +1,10 @@
 import './style.css';
 import {
-  findClosestTarget,
-  getHorizonScale,
-  HitTarget,
-  Viewport,
-} from './astronomy/projection';
+  CameraMode,
+  normalizeAzimuthDeg,
+  normalizeLongitudeDeg,
+} from './astronomy/globeMath';
+import { findClosestTarget, HitTarget } from './astronomy/projection';
 import {
   computeSatelliteLookAngles,
   SatelliteLookAngles,
@@ -14,18 +14,18 @@ import {
   ObserverLocation,
   StarRecord,
 } from './astronomy/skyMath';
-import {
-  DEFAULT_LOCATION,
-  MAX_ZOOM,
-  MIN_ZOOM,
-  REALTIME_REFRESH_MS,
-} from './config/constants';
+import { DEFAULT_LOCATION, REALTIME_REFRESH_MS } from './config/constants';
 import {
   isGeolocationSupported,
   registerAppServiceWorker,
   requestDevicePosition,
 } from './platform/device';
-import { IssRenderSample, SkyCanvasRenderer } from './renderer/canvasRenderer';
+import {
+  IssRenderSample,
+  OrbitCameraState,
+  SkyGlobeRenderer,
+  SurfaceCameraState,
+} from './renderer/globeRenderer';
 import {
   AsteroidsFeed,
   fetchAsteroidsFeed,
@@ -37,11 +37,13 @@ import {
 import { ActiveDrawer, SkyHud } from './ui/hud';
 
 const canvas = document.getElementById('sky-canvas') as HTMLCanvasElement;
+const overlayCanvas = document.getElementById('sky-overlay') as HTMLCanvasElement;
 const hudRoot = document.getElementById('hud-root') as HTMLElement;
 
 interface AppState {
   stars: StarRecord[];
   constellations: Constellation[];
+  coastlines: number[][];
   asteroids: AsteroidsFeed;
   issFeed: IssFeedState;
   location: ObserverLocation;
@@ -49,19 +51,32 @@ interface AppState {
   isLive: boolean;
   baseDateMs: number;
   sliderHours: number;
+  cameraMode: CameraMode;
+  orbitCamera: OrbitCameraState;
+  surfaceCamera: SurfaceCameraState;
   showConstellations: boolean;
   showLabels: boolean;
   selectedId: string | null;
   activeDrawer: ActiveDrawer;
   targets: HitTarget[];
-  viewport: Viewport;
 }
 
-const DEFAULT_PAN_Y = -0.04;
+const DEFAULT_ORBIT_DISTANCE = 29;
+const MIN_ORBIT_DISTANCE = 13.5;
+const MAX_ORBIT_DISTANCE = 68;
+const DEFAULT_SURFACE_ALT = 26;
+const DEFAULT_SURFACE_FOV = 65;
+const MIN_SURFACE_FOV = 22;
+const MAX_SURFACE_FOV = 95;
+
+function clamp(val: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, val));
+}
 
 const state: AppState = {
   stars: [],
   constellations: [],
+  coastlines: [],
   asteroids: { updatedAt: null, source: 'fallback', count: 0, items: [] },
   issFeed: { status: 'idle', data: null, lastUpdatedMs: null, errorMessage: null },
   location: { ...DEFAULT_LOCATION },
@@ -69,19 +84,22 @@ const state: AppState = {
   isLive: true,
   baseDateMs: Date.now(),
   sliderHours: 0,
+  cameraMode: 'orbit',
+  orbitCamera: {
+    latDeg: clamp(DEFAULT_LOCATION.lat, -82, 82),
+    lonDeg: normalizeLongitudeDeg(DEFAULT_LOCATION.lon),
+    distance: DEFAULT_ORBIT_DISTANCE,
+  },
+  surfaceCamera: {
+    azimuthDeg: 0,
+    altitudeDeg: DEFAULT_SURFACE_ALT,
+    fovDeg: DEFAULT_SURFACE_FOV,
+  },
   showConstellations: true,
   showLabels: true,
   selectedId: null,
   activeDrawer: 'none',
   targets: [],
-  viewport: {
-    width: window.innerWidth,
-    height: window.innerHeight,
-    zoom: 1,
-    panX: 0,
-    panY: DEFAULT_PAN_Y,
-    rotationDeg: 0,
-  },
 };
 
 function getEffectiveDate(): Date {
@@ -107,17 +125,41 @@ function getIssRenderSample(): IssRenderSample | null {
   return { telemetry: tel, look };
 }
 
-const renderer = new SkyCanvasRenderer(
+function resetActiveCamera(): void {
+  if (state.cameraMode === 'orbit') {
+    state.orbitCamera.latDeg = clamp(state.location.lat, -82, 82);
+    state.orbitCamera.lonDeg = normalizeLongitudeDeg(state.location.lon);
+    state.orbitCamera.distance = DEFAULT_ORBIT_DISTANCE;
+  } else {
+    state.surfaceCamera.azimuthDeg = 0;
+    state.surfaceCamera.altitudeDeg = DEFAULT_SURFACE_ALT;
+    state.surfaceCamera.fovDeg = DEFAULT_SURFACE_FOV;
+  }
+}
+
+function setCameraMode(mode: CameraMode): void {
+  if (state.cameraMode === mode) return;
+  state.cameraMode = mode;
+  state.selectedId = null;
+  renderer.requestRender();
+  syncHud();
+}
+
+const renderer = new SkyGlobeRenderer(
   canvas,
+  overlayCanvas,
   () => ({
     date: getEffectiveDate(),
     location: state.location,
     stars: state.stars,
     constellations: state.constellations,
+    coastlines: state.coastlines,
     showConstellations: state.showConstellations,
     showLabels: state.showLabels,
     selectedId: state.selectedId,
-    viewport: state.viewport,
+    cameraMode: state.cameraMode,
+    orbitCamera: state.orbitCamera,
+    surfaceCamera: state.surfaceCamera,
     iss: getIssRenderSample(),
   }),
   (targets) => {
@@ -133,6 +175,9 @@ const issPoller = new IssPoller((nextFeed) => {
 }, ISS_POLL_INTERVAL_MS);
 
 const hud = new SkyHud(hudRoot, {
+  onSetCameraMode: (mode) => {
+    setCameraMode(mode);
+  },
   onToggleConstellations: () => {
     state.showConstellations = !state.showConstellations;
     renderer.requestRender();
@@ -144,9 +189,7 @@ const hud = new SkyHud(hudRoot, {
     syncHud();
   },
   onResetView: () => {
-    state.viewport.zoom = 1;
-    state.viewport.panX = 0;
-    state.viewport.panY = DEFAULT_PAN_Y;
+    resetActiveCamera();
     renderer.requestRender();
   },
   onTimeOffsetHours: (hoursDelta) => {
@@ -177,6 +220,8 @@ const hud = new SkyHud(hudRoot, {
   onSelectLocation: (loc) => {
     state.location = loc;
     state.geoStatus = null;
+    state.orbitCamera.latDeg = clamp(loc.lat, -82, 82);
+    state.orbitCamera.lonDeg = normalizeLongitudeDeg(loc.lon);
     renderer.requestRender();
     syncHud();
   },
@@ -210,6 +255,7 @@ function syncHud(): void {
     sliderHours: state.sliderHours,
     location: state.location,
     geoStatus: state.geoStatus,
+    cameraMode: state.cameraMode,
     showConstellations: state.showConstellations,
     showLabels: state.showLabels,
     selectedTarget,
@@ -237,17 +283,22 @@ async function handleLocalGeolocation(): Promise<void> {
     state.location = { ...DEFAULT_LOCATION };
     state.geoStatus = 'Permissão negada ou indisponível. Usando Teresina, PI.';
   }
+  state.orbitCamera.latDeg = clamp(state.location.lat, -82, 82);
+  state.orbitCamera.lonDeg = normalizeLongitudeDeg(state.location.lon);
   renderer.requestRender();
   syncHud();
 }
 
-// Multi-touch pan & pinch-zoom + mouse click hit-testing
+// Multi-touch drag & pinch-zoom + click hit-testing (dirty-flag rendered)
 const activePointers = new Map<number, { x: number; y: number }>();
 let dragMoved = false;
 let lastCenter: { x: number; y: number } | null = null;
 let lastPinchDist: number | null = null;
 
-function getPointersSummary(): { center: { x: number; y: number }; dist: number | null } {
+function getPointersSummary(): {
+  center: { x: number; y: number };
+  dist: number | null;
+} {
   const pts = Array.from(activePointers.values());
   if (pts.length === 1) {
     return { center: pts[0], dist: null };
@@ -280,20 +331,46 @@ canvas.addEventListener('pointermove', (e) => {
     if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
       dragMoved = true;
     }
-    const scale = getHorizonScale(state.viewport);
-    if (scale > 0) {
-      state.viewport.panX = Math.max(-1.2, Math.min(1.2, state.viewport.panX + dx / scale));
-      state.viewport.panY = Math.max(-1.2, Math.min(1.2, state.viewport.panY + dy / scale));
+
+    if (state.cameraMode === 'orbit') {
+      const sens = 0.22 * (state.orbitCamera.distance / DEFAULT_ORBIT_DISTANCE);
+      state.orbitCamera.lonDeg = normalizeLongitudeDeg(
+        state.orbitCamera.lonDeg - dx * sens,
+      );
+      state.orbitCamera.latDeg = clamp(
+        state.orbitCamera.latDeg + dy * sens,
+        -82,
+        82,
+      );
+    } else {
+      const sens = 0.14 * (state.surfaceCamera.fovDeg / DEFAULT_SURFACE_FOV);
+      state.surfaceCamera.azimuthDeg = normalizeAzimuthDeg(
+        state.surfaceCamera.azimuthDeg - dx * sens,
+      );
+      state.surfaceCamera.altitudeDeg = clamp(
+        state.surfaceCamera.altitudeDeg + dy * sens,
+        -8,
+        89,
+      );
     }
   }
 
   if (summary.dist !== null && lastPinchDist !== null && lastPinchDist > 10) {
     dragMoved = true;
     const zoomFactor = summary.dist / lastPinchDist;
-    state.viewport.zoom = Math.max(
-      MIN_ZOOM,
-      Math.min(MAX_ZOOM, state.viewport.zoom * zoomFactor),
-    );
+    if (state.cameraMode === 'orbit') {
+      state.orbitCamera.distance = clamp(
+        state.orbitCamera.distance / zoomFactor,
+        MIN_ORBIT_DISTANCE,
+        MAX_ORBIT_DISTANCE,
+      );
+    } else {
+      state.surfaceCamera.fovDeg = clamp(
+        state.surfaceCamera.fovDeg / zoomFactor,
+        MIN_SURFACE_FOV,
+        MAX_SURFACE_FOV,
+      );
+    }
   }
 
   lastCenter = summary.center;
@@ -323,7 +400,7 @@ function handlePointerEnd(e: PointerEvent): void {
     if (state.activeDrawer !== 'none') {
       state.activeDrawer = 'none';
     }
-    const hit = findClosestTarget(e.clientX, e.clientY, state.targets, 24);
+    const hit = findClosestTarget(e.clientX, e.clientY, state.targets, 26);
     state.selectedId = hit ? hit.id : null;
     renderer.requestRender();
     syncHud();
@@ -337,11 +414,21 @@ canvas.addEventListener(
   'wheel',
   (e) => {
     e.preventDefault();
-    const factor = e.deltaY < 0 ? 1.12 : 0.89;
-    state.viewport.zoom = Math.max(
-      MIN_ZOOM,
-      Math.min(MAX_ZOOM, state.viewport.zoom * factor),
-    );
+    if (state.cameraMode === 'orbit') {
+      const factor = e.deltaY < 0 ? 0.9 : 1.11;
+      state.orbitCamera.distance = clamp(
+        state.orbitCamera.distance * factor,
+        MIN_ORBIT_DISTANCE,
+        MAX_ORBIT_DISTANCE,
+      );
+    } else {
+      const factor = e.deltaY < 0 ? 0.92 : 1.09;
+      state.surfaceCamera.fovDeg = clamp(
+        state.surfaceCamera.fovDeg * factor,
+        MIN_SURFACE_FOV,
+        MAX_SURFACE_FOV,
+      );
+    }
     renderer.requestRender();
   },
   { passive: false },
@@ -351,6 +438,7 @@ window.addEventListener('keydown', (e) => {
   const tag = (e.target as HTMLElement | null)?.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA') return;
 
+  const key = e.key.toLowerCase();
   if (e.key === 'Escape') {
     if (state.activeDrawer !== 'none' || state.selectedId !== null) {
       state.activeDrawer = 'none';
@@ -358,16 +446,16 @@ window.addEventListener('keydown', (e) => {
       renderer.requestRender();
       syncHud();
     }
-  } else if (e.key.toLowerCase() === 'r') {
-    state.viewport.zoom = 1;
-    state.viewport.panX = 0;
-    state.viewport.panY = DEFAULT_PAN_Y;
+  } else if (key === 'v') {
+    setCameraMode(state.cameraMode === 'orbit' ? 'surface' : 'orbit');
+  } else if (key === 'r') {
+    resetActiveCamera();
     renderer.requestRender();
-  } else if (e.key.toLowerCase() === 'c') {
+  } else if (key === 'c') {
     state.showConstellations = !state.showConstellations;
     renderer.requestRender();
     syncHud();
-  } else if (e.key.toLowerCase() === 'l') {
+  } else if (key === 'l') {
     state.showLabels = !state.showLabels;
     renderer.requestRender();
     syncHud();
@@ -375,9 +463,7 @@ window.addEventListener('keydown', (e) => {
 });
 
 window.addEventListener('resize', () => {
-  const { width, height } = renderer.resize();
-  state.viewport.width = width;
-  state.viewport.height = height;
+  renderer.resize();
 });
 
 // Block accidental or malicious file drop onto the window
@@ -386,6 +472,8 @@ window.addEventListener('drop', (e) => e.preventDefault());
 
 const MAX_STAR_RECORDS = 15_000;
 const MAX_CONSTELLATIONS = 200;
+const MAX_COASTLINE_POLYLINES = 1000;
+const MAX_COASTLINE_COORDS = 10_000;
 
 function sanitizeStars(raw: unknown): StarRecord[] {
   if (!Array.isArray(raw)) return [];
@@ -448,11 +536,42 @@ function sanitizeConstellations(raw: unknown): Constellation[] {
   return valid;
 }
 
+function sanitizeCoastlines(raw: unknown): number[][] {
+  if (!Array.isArray(raw)) return [];
+  const valid: number[][] = [];
+  for (const poly of raw) {
+    if (valid.length >= MAX_COASTLINE_POLYLINES) break;
+    if (!Array.isArray(poly) || poly.length < 4) continue;
+    const flat: number[] = [];
+    const limit = Math.min(poly.length - (poly.length % 2), MAX_COASTLINE_COORDS);
+    for (let i = 0; i < limit; i += 2) {
+      const lon = Number(poly[i]);
+      const lat = Number(poly[i + 1]);
+      if (
+        !Number.isFinite(lon) ||
+        lon < -180 ||
+        lon > 180 ||
+        !Number.isFinite(lat) ||
+        lat < -90 ||
+        lat > 90
+      ) {
+        continue;
+      }
+      flat.push(lon, lat);
+    }
+    if (flat.length >= 4) {
+      valid.push(flat);
+    }
+  }
+  return valid;
+}
+
 async function loadStaticData(): Promise<void> {
   try {
-    const [starsRes, constRes, asteroidsFeed] = await Promise.all([
+    const [starsRes, constRes, coastRes, asteroidsFeed] = await Promise.all([
       fetch('./data/stars.json'),
       fetch('./data/constellations.json'),
+      fetch('./data/coastlines.json'),
       fetchAsteroidsFeed('./data/asteroids.json'),
     ]);
 
@@ -461,6 +580,9 @@ async function loadStaticData(): Promise<void> {
     }
     if (constRes.ok) {
       state.constellations = sanitizeConstellations(await constRes.json());
+    }
+    if (coastRes.ok) {
+      state.coastlines = sanitizeCoastlines(await coastRes.json());
     }
     state.asteroids = asteroidsFeed;
   } catch (err) {
@@ -471,9 +593,7 @@ async function loadStaticData(): Promise<void> {
 }
 
 function init(): void {
-  const { width, height } = renderer.resize();
-  state.viewport.width = width;
-  state.viewport.height = height;
+  renderer.resize();
   syncHud();
 
   void loadStaticData();

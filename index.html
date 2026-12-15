@@ -12,7 +12,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta
       name="description"
-      content="Sky Radar — Planetário 2D interativo, rastreamento ao vivo da ISS e asteroides próximos da Terra."
+      content="Sky Radar — Planetário 3D com globo tático interativo, céu em 360°, rastreamento ao vivo da ISS e asteroides próximos da Terra."
     />
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
@@ -20,6 +20,7 @@
   </head>
   <body>
     <canvas id="sky-canvas"></canvas>
+    <canvas id="sky-overlay" aria-hidden="true"></canvas>
     <div id="hud-root"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>

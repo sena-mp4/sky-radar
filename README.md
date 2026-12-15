@@ -65,7 +65,9 @@ npx cap open android
 ```
 
 ## Créditos e Licenças
+- **Renderização 3D:** [`Three.js`](https://threejs.org/) (Licença MIT).
 - **Cálculos astronômicos:** [`astronomy-engine`](https://github.com/cosinekitty/astronomy) (Licença MIT).
 - **Catálogo estelar e constelações:** Baseado em dados públicos HYG / Yale Bright Star / d3-celestial (Licença CC BY-SA 4.0).
+- **Contornos continentais:** [`Natural Earth`](https://www.naturalearthdata.com/) 110m Coastline (Domínio Público).
 - **NASA Open Data:** Dados de asteroides próximos da Terra fornecidos pela NASA NeoWs API. Este é um projeto independente e **não** é afiliado ou endossado oficialmente pela NASA.
 - **Telemetria ISS:** Dados orbitais públicos via `api.wheretheiss.at`.
