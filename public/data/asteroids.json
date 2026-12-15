@@ -1,0 +1,62 @@
+{
+  "updatedAt": null,
+  "source": "fallback",
+  "count": 5,
+  "items": [
+    {
+      "id": "99942",
+      "name": "99942 Apophis (exemplo offline)",
+      "closeApproachDate": "2029-04-13",
+      "missDistanceKm": 38012,
+      "missDistanceLunar": 0.1,
+      "velocityKmh": 26710,
+      "diameterMinM": 310,
+      "diameterMaxM": 370,
+      "hazardous": true
+    },
+    {
+      "id": "2024-YR4",
+      "name": "(2024 YR4) (exemplo offline)",
+      "closeApproachDate": "2026-12-18",
+      "missDistanceKm": 1845000,
+      "missDistanceLunar": 4.8,
+      "velocityKmh": 49120,
+      "diameterMinM": 40,
+      "diameterMaxM": 90,
+      "hazardous": false
+    },
+    {
+      "id": "433",
+      "name": "433 Eros (exemplo offline)",
+      "closeApproachDate": "2026-12-20",
+      "missDistanceKm": 22400000,
+      "missDistanceLunar": 58.27,
+      "velocityKmh": 21340,
+      "diameterMinM": 13000,
+      "diameterMaxM": 29000,
+      "hazardous": false
+    },
+    {
+      "id": "101955",
+      "name": "101955 Bennu (exemplo offline)",
+      "closeApproachDate": "2026-12-22",
+      "missDistanceKm": 8910000,
+      "missDistanceLunar": 23.18,
+      "velocityKmh": 37850,
+      "diameterMinM": 460,
+      "diameterMaxM": 520,
+      "hazardous": true
+    },
+    {
+      "id": "4179",
+      "name": "4179 Toutatis (exemplo offline)",
+      "closeApproachDate": "2026-12-25",
+      "missDistanceKm": 6420000,
+      "missDistanceLunar": 16.7,
+      "velocityKmh": 41200,
+      "diameterMinM": 1800,
+      "diameterMaxM": 4100,
+      "hazardous": true
+    }
+  ]
+}

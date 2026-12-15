@@ -1,0 +1,38 @@
+name: Update NASA Asteroids Catalog
+
+on:
+  schedule:
+    - cron: '15 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update-asteroids:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Fetch NASA NeoWs feed
+        env:
+          NASA_API_KEY: ${{ secrets.NASA_API_KEY }}
+        run: node scripts/fetch-asteroids.mjs
+
+      - name: Commit updated asteroids.json if changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add public/data/asteroids.json
+          if git diff --staged --quiet; then
+            echo "Nenhuma alteração em asteroids.json."
+          else
+            git commit -m "chore(data): update daily NASA NeoWs asteroids"
+            git push
+          fi
