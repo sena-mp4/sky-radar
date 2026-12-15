@@ -3,7 +3,8 @@ import { defineConfig, Plugin } from 'vite';
 const PROD_CSP = [
   "default-src 'self'",
   "script-src 'self'",
-  "style-src 'self'",
+  "style-src 'self' https://fonts.googleapis.com",
+  "font-src 'self' https://fonts.gstatic.com",
   "img-src 'self' data:",
   "connect-src 'self' https://api.wheretheiss.at",
   "manifest-src 'self'",

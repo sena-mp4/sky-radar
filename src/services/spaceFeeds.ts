@@ -22,7 +22,7 @@ export interface AsteroidItem {
 
 export interface AsteroidsFeed {
   updatedAt: string | null;
-  source: 'nasa-neows' | 'fallback';
+  source: 'nasa-neows' | 'jpl-cad' | 'fallback';
   count: number;
   items: AsteroidItem[];
 }
@@ -129,7 +129,12 @@ export function parseAsteroidsFeed(raw: unknown): AsteroidsFeed {
 
   validItems.sort((a, b) => a.missDistanceKm - b.missDistanceKm);
 
-  const source = record.source === 'nasa-neows' ? 'nasa-neows' : 'fallback';
+  const source =
+    record.source === 'nasa-neows'
+      ? 'nasa-neows'
+      : record.source === 'jpl-cad'
+        ? 'jpl-cad'
+        : 'fallback';
   const updatedAt = sanitizeLabel(record.updatedAt, 40) || null;
 
   return {

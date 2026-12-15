@@ -19,7 +19,7 @@ export interface ProjectedPoint {
 export interface HitTarget {
   id: string;
   name: string;
-  kind: 'star' | 'moon' | 'planet' | 'iss' | 'constellation';
+  kind: 'star' | 'moon' | 'planet' | 'iss' | 'asteroid' | 'deepsky' | 'constellation';
   x: number;
   y: number;
   altitude: number;
@@ -27,11 +27,25 @@ export interface HitTarget {
   magnitude: number;
   distanceAu?: number;
   distanceKm?: number;
+  distanceLy?: number;
+  category?: string;
+  description?: string;
+  worldPos?: { x: number; y: number; z: number };
   phaseName?: string;
   phaseFraction?: number;
   velocityKmh?: number;
   orbitalAltKm?: number;
   visibility?: string;
+  subLatDeg?: number;
+  subLonDeg?: number;
+  closeApproachDate?: string;
+  missDistanceLunar?: number;
+  missDistanceKm?: number;
+  diameterMinM?: number;
+  diameterMaxM?: number;
+  hazardous?: boolean;
+  hoursFromClosestApproach?: number;
+  simulatedTrack?: boolean;
 }
 
 /** Computes the base horizon pixel radius leaving margin for HUD bars & cardinals. */

@@ -8,7 +8,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "verify": "tsc --noEmit && vitest run && vite build"
+    "verify": "tsc --noEmit && vitest run && vite build",
+    "refresh-asteroids": "node scripts/fetch-asteroids.mjs"
   },
   "dependencies": {
     "astronomy-engine": "^2.1.19",

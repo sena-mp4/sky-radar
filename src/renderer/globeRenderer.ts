@@ -9,6 +9,7 @@ import {
   DoubleSide,
   Float32BufferAttribute,
   Group,
+  IcosahedronGeometry,
   Line,
   LineBasicMaterial,
   LineSegments,
@@ -27,6 +28,13 @@ import {
   Vector3,
   WebGLRenderer,
 } from 'three';
+import { AsteroidRealtimePosition } from '../astronomy/asteroidMath';
+import {
+  DEEP_SKY_OBJECTS,
+  DeepSkyObject,
+  generateMilkyWaySamples,
+} from '../astronomy/deepSkyCatalog';
+import { FlightCameraState, getFlightBasis } from '../astronomy/flightMath';
 import {
   altAzToEcefVec3,
   altAzToLocalVec3,
@@ -54,6 +62,11 @@ import {
   StarRecord,
 } from '../astronomy/skyMath';
 import { MAX_DPR } from '../config/constants';
+import {
+  createProceduralTextureBank,
+  disposeTextureBank,
+  ProceduralTextureBank,
+} from './proceduralTextures';
 
 export interface OrbitCameraState {
   latDeg: number;
@@ -80,11 +93,15 @@ export interface GlobeRenderState {
   coastlines: number[][];
   showConstellations: boolean;
   showLabels: boolean;
+  showGrid: boolean;
+  showAsteroids: boolean;
   selectedId: string | null;
   cameraMode: CameraMode;
   orbitCamera: OrbitCameraState;
+  flightCamera: FlightCameraState;
   surfaceCamera: SurfaceCameraState;
   iss: IssRenderSample | null;
+  asteroidPositions: AsteroidRealtimePosition[];
 }
 
 interface NamedStarEntry {
@@ -106,14 +123,51 @@ interface BodyVisual {
   radius: number;
 }
 
+interface AsteroidMarkerVisual {
+  group: Group;
+  mesh: Mesh;
+  glow: Sprite;
+}
+
+interface DeepSkyEntry {
+  meta: DeepSkyObject;
+  eqDir: Vector3;
+  sprite: Sprite;
+}
+
 const EARTH_RADIUS = 10;
 const SKY_RADIUS = 450;
 const CONSTELLATION_RADIUS = 446;
+const DEEP_SKY_RADIUS = 438;
 const BODY_RADIUS = 380;
 const HORIZON_RADIUS = 100;
 const DEG2RAD = Math.PI / 180;
 const Y_AXIS = new Vector3(0, 1, 0);
 const Z_AXIS = new Vector3(0, 0, 1);
+
+const ORBIT_BODY_DISTANCES: Record<string, number> = {
+  Moon: 62,
+  Mercury: 118,
+  Venus: 136,
+  Mars: 158,
+  Jupiter: 205,
+  Saturn: 238,
+  Uranus: 268,
+  Neptune: 292,
+  Sun: 330,
+};
+
+const ORBIT_BODY_SCALES: Record<string, number> = {
+  Sun: 1.72,
+  Moon: 0.56,
+  Mercury: 0.95,
+  Venus: 1.15,
+  Mars: 1.15,
+  Jupiter: 1.68,
+  Saturn: 1.65,
+  Uranus: 1.32,
+  Neptune: 1.32,
+};
 
 const BODY_VISUAL_RADIUS: Record<string, number> = {
   Sun: 5.8,
@@ -126,6 +180,28 @@ const BODY_VISUAL_RADIUS: Record<string, number> = {
   Uranus: 2.4,
   Neptune: 2.4,
 };
+
+function createDeformedRockGeometry(radius: number, seed: number): BufferGeometry {
+  const geo = new IcosahedronGeometry(radius, 1);
+  const pos = geo.getAttribute('position') as Float32BufferAttribute;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    // Deterministic hash per vertex coordinate so coincident vertices stay watertight
+    const kx = Math.round(x * 1000);
+    const ky = Math.round(y * 1000);
+    const kz = Math.round(z * 1000);
+    let h = (kx * 374761393 + ky * 668265263 + kz * 2147483647 + seed * 1597334677) | 0;
+    h = Math.imul(h ^ (h >>> 13), 1274126177);
+    const n = ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+    const scale = 0.78 + n * 0.44;
+    pos.setXYZ(i, x * scale, y * scale * 0.86, z * scale);
+  }
+  pos.needsUpdate = true;
+  geo.computeVertexNormals();
+  return geo;
+}
 
 function createRadialGlowTexture(): CanvasTexture {
   const c = document.createElement('canvas');
@@ -292,7 +368,7 @@ export class SkyGlobeRenderer {
   private overlayCanvas: HTMLCanvasElement;
   private overlayCtx: CanvasRenderingContext2D;
   private getState: () => GlobeRenderState;
-  private onTargetsUpdated: (targets: HitTarget[]) => void;
+  private onTargetsUpdated: (targets: HitTarget[], sunAltitudeDeg: number) => void;
 
   private glRenderer: WebGLRenderer | null = null;
   private fallbackEl: HTMLElement | null = null;
@@ -306,6 +382,7 @@ export class SkyGlobeRenderer {
   private scene!: Scene;
   private camera!: PerspectiveCamera;
   private glowTexture!: CanvasTexture;
+  private textures!: ProceduralTextureBank;
 
   private celestialGroup!: Group;
   private earthGroup!: Group;
@@ -314,18 +391,41 @@ export class SkyGlobeRenderer {
 
   private starPoints: Points | null = null;
   private starMaterial: ShaderMaterial | null = null;
+  private milkyWayPoints: Points | null = null;
+  private milkyWayMaterial: ShaderMaterial | null = null;
+  private deepSkyGroup!: Group;
+  private deepSkyEntries: DeepSkyEntry[] = [];
   private constellationLines: LineSegments | null = null;
   private constellationMaterial: LineBasicMaterial | null = null;
   private coastlineLines: LineSegments | null = null;
   private coastlineMaterial: LineBasicMaterial | null = null;
 
   private earthMaterial!: ShaderMaterial;
+  private earthMinorGrid!: LineSegments;
+  private earthMajorGrid!: LineSegments;
   private observerMarker!: Group;
   private brasiliaMarker!: Group;
   private issOrbitGroup!: Group;
   private issNadirLine!: Line;
   private issFootprintRing!: Mesh;
   private issSkyMarker!: Group;
+
+  private surfaceGridLines!: LineSegments;
+  private surfaceHorizonLines!: LineSegments;
+  private surfaceAltGuidesLines!: LineSegments;
+
+  private asteroidsOrbitGroup!: Group;
+  private asteroidsSkyGroup!: Group;
+  private asteroidGeos: BufferGeometry[] = [];
+  private asteroidPhaMat!: MeshBasicMaterial;
+  private asteroidNormalMat!: MeshBasicMaterial;
+  private asteroidPhaGlowMat!: SpriteMaterial;
+  private asteroidNormalGlowMat!: SpriteMaterial;
+  private asteroidTrailMat!: LineBasicMaterial;
+  private asteroidTrailsLine: LineSegments | null = null;
+  private asteroidTrailsVertexCapacity = 0;
+  private orbitAsteroidPool: AsteroidMarkerVisual[] = [];
+  private skyAsteroidPool: AsteroidMarkerVisual[] = [];
 
   private skyDomeMaterial!: ShaderMaterial;
   private bodyVisuals = new Map<string, BodyVisual>();
@@ -347,7 +447,7 @@ export class SkyGlobeRenderer {
   private readonly tmpMat4 = new Matrix4();
   private readonly tmpZenithColor = new Color();
   private readonly tmpHorizonColor = new Color();
-  private readonly tmpBelowColor = new Color('#03060f');
+  private readonly tmpBelowColor = new Color('#07090d');
 
   private onContextLostBound = (e: Event): void => {
     e.preventDefault();
@@ -361,7 +461,7 @@ export class SkyGlobeRenderer {
     canvas: HTMLCanvasElement,
     overlayCanvas: HTMLCanvasElement,
     getState: () => GlobeRenderState,
-    onTargetsUpdated: (targets: HitTarget[]) => void,
+    onTargetsUpdated: (targets: HitTarget[], sunAltitudeDeg: number) => void,
   ) {
     this.canvas = canvas;
     this.overlayCanvas = overlayCanvas;
@@ -381,7 +481,7 @@ export class SkyGlobeRenderer {
         powerPreference: 'low-power',
       });
       this.glRenderer.shadowMap.enabled = false;
-      this.glRenderer.setClearColor(0x03060f, 1);
+      this.glRenderer.setClearColor(0x07090d, 1);
       this.canvas.addEventListener('webglcontextlost', this.onContextLostBound);
       this.initScene();
     } catch {
@@ -429,6 +529,7 @@ export class SkyGlobeRenderer {
     this.scene = new Scene();
     this.camera = new PerspectiveCamera(45, 1, 0.2, 1200);
     this.glowTexture = createRadialGlowTexture();
+    this.textures = createProceduralTextureBank();
 
     this.celestialGroup = new Group();
     this.earthGroup = new Group();
@@ -441,9 +542,123 @@ export class SkyGlobeRenderer {
       this.bodiesGroup,
     );
 
+    this.buildDeepSpaceEnvironment();
     this.buildEarthGroup();
     this.buildSurfaceGroup();
     this.buildSolarBodies();
+    this.buildAsteroidResources();
+  }
+
+  private buildDeepSpaceEnvironment(): void {
+    // Milky Way galactic dust band (single THREE.Points draw call)
+    const mwSamples = generateMilkyWaySamples(900);
+    const positions = new Float32Array(mwSamples.length * 3);
+    const colors = new Float32Array(mwSamples.length * 3);
+    const sizes = new Float32Array(mwSamples.length);
+    const alphas = new Float32Array(mwSamples.length);
+    const tmp = new Color();
+
+    for (let i = 0; i < mwSamples.length; i++) {
+      const s = mwSamples[i];
+      positions[i * 3] = s.eqDir.x * (SKY_RADIUS + 12);
+      positions[i * 3 + 1] = s.eqDir.y * (SKY_RADIUS + 12);
+      positions[i * 3 + 2] = s.eqDir.z * (SKY_RADIUS + 12);
+      tmp.set(s.tintHex);
+      colors[i * 3] = tmp.r;
+      colors[i * 3 + 1] = tmp.g;
+      colors[i * 3 + 2] = tmp.b;
+      sizes[i] = s.size;
+      alphas[i] = s.alpha;
+    }
+
+    const mwGeo = this.trackGeometry(new BufferGeometry());
+    mwGeo.setAttribute('position', new Float32BufferAttribute(positions, 3));
+    mwGeo.setAttribute('aColor', new Float32BufferAttribute(colors, 3));
+    mwGeo.setAttribute('aSize', new Float32BufferAttribute(sizes, 1));
+    mwGeo.setAttribute('aAlpha', new Float32BufferAttribute(alphas, 1));
+
+    this.milkyWayMaterial = this.trackMaterial(
+      new ShaderMaterial({
+        uniforms: {
+          uPixelRatio: { value: this.dpr },
+          uAlphaScale: { value: 1.0 },
+          uSprite: { value: this.glowTexture },
+        },
+        transparent: true,
+        depthWrite: false,
+        depthTest: true,
+        blending: AdditiveBlending,
+        vertexShader: `
+          attribute float aSize;
+          attribute float aAlpha;
+          attribute vec3 aColor;
+          uniform float uPixelRatio;
+          varying vec3 vColor;
+          varying float vAlpha;
+          void main() {
+            vColor = aColor;
+            vAlpha = aAlpha;
+            vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+            gl_Position = projectionMatrix * mvPosition;
+            gl_PointSize = clamp(aSize * 6.5 * uPixelRatio, 4.0, 34.0);
+          }
+        `,
+        fragmentShader: `
+          uniform sampler2D uSprite;
+          uniform float uAlphaScale;
+          varying vec3 vColor;
+          varying float vAlpha;
+          void main() {
+            vec4 tex = texture2D(uSprite, gl_PointCoord);
+            float alpha = tex.a * vAlpha * uAlphaScale;
+            if (alpha < 0.004) discard;
+            gl_FragColor = vec4(vColor * tex.rgb, alpha);
+            #include <colorspace_fragment>
+          }
+        `,
+      }),
+    );
+
+    this.milkyWayPoints = new Points(mwGeo, this.milkyWayMaterial);
+    this.celestialGroup.add(this.milkyWayPoints);
+
+    // Real Supernova Remnants, Nebulae & Andromeda Galaxy
+    this.deepSkyGroup = new Group();
+    this.deepSkyEntries = [];
+
+    for (const meta of DEEP_SKY_OBJECTS) {
+      const tex =
+        meta.style === 'snr'
+          ? this.textures.supernovaRemnant
+          : meta.style === 'galaxy'
+            ? this.textures.galaxySpiral
+            : this.textures.nebulaCloud;
+      const mat = this.trackMaterial(
+        new SpriteMaterial({
+          map: tex,
+          color: meta.colorPrimary,
+          transparent: true,
+          opacity: 0.78,
+          blending: AdditiveBlending,
+          depthWrite: false,
+        }),
+      );
+      const sprite = new Sprite(mat);
+      const dir = raDecToEquatorialVec3(meta.raHours, meta.decDeg, 1);
+      sprite.position.set(
+        dir.x * DEEP_SKY_RADIUS,
+        dir.y * DEEP_SKY_RADIUS,
+        dir.z * DEEP_SKY_RADIUS,
+      );
+      sprite.scale.setScalar(meta.angularSize);
+      this.deepSkyGroup.add(sprite);
+      this.deepSkyEntries.push({
+        meta,
+        eqDir: new Vector3(dir.x, dir.y, dir.z),
+        sprite,
+      });
+    }
+    this.celestialGroup.add(this.deepSkyGroup);
   }
 
   private buildCityMarker(hexColor: number, ringInner: number, ringOuter: number): Group {
@@ -477,14 +692,17 @@ export class SkyGlobeRenderer {
       new ShaderMaterial({
         uniforms: {
           uSunDir: { value: new Vector3(1, 0, 0) },
-          uNightColor: { value: new Color('#060d1d') },
-          uDayColor: { value: new Color('#0f2342') },
-          uRimColor: { value: new Color('#38bdf8') },
+          uNightColor: { value: new Color('#080d14') },
+          uDayColor: { value: new Color('#122436') },
+          uRimColor: { value: new Color('#1fc8d4') },
+          uSurfaceTex: { value: this.textures.earthSurface },
         },
         vertexShader: `
           varying vec3 vWorldNormal;
           varying vec3 vWorldPos;
+          varying vec2 vUv;
           void main() {
+            vUv = uv;
             vec4 worldPos = modelMatrix * vec4(position, 1.0);
             vWorldPos = worldPos.xyz;
             vWorldNormal = normalize(mat3(modelMatrix) * normal);
@@ -496,17 +714,22 @@ export class SkyGlobeRenderer {
           uniform vec3 uNightColor;
           uniform vec3 uDayColor;
           uniform vec3 uRimColor;
+          uniform sampler2D uSurfaceTex;
           varying vec3 vWorldNormal;
           varying vec3 vWorldPos;
+          varying vec2 vUv;
           void main() {
             vec3 n = normalize(vWorldNormal);
             vec3 v = normalize(cameraPosition - vWorldPos);
             float sunDot = dot(n, normalize(uSunDir));
             float dayMix = smoothstep(-0.14, 0.22, sunDot);
-            vec3 base = mix(uNightColor, uDayColor, dayMix);
+            vec3 texCol = texture2D(uSurfaceTex, vUv).rgb;
+            vec3 nightBase = mix(uNightColor, texCol, 0.32);
+            vec3 dayBase = mix(uDayColor, texCol, 0.72);
+            vec3 base = mix(nightBase, dayBase, dayMix);
             float twilight = exp(-pow(sunDot * 7.5, 2.0)) * 0.14;
             float fresnel = pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 3.0);
-            vec3 col = base + vec3(0.22, 0.45, 0.78) * twilight + uRimColor * fresnel * 0.45;
+            vec3 col = base + vec3(0.22, 0.45, 0.78) * twilight + uRimColor * fresnel * 0.48;
             gl_FragColor = vec4(col, 1.0);
             #include <colorspace_fragment>
           }
@@ -515,32 +738,49 @@ export class SkyGlobeRenderer {
     );
     this.earthGroup.add(new Mesh(earthGeo, this.earthMaterial));
 
+    const atmosHalo = new Sprite(
+      this.trackMaterial(
+        new SpriteMaterial({
+          map: this.glowTexture,
+          color: 0x1fc8d4,
+          transparent: true,
+          opacity: 0.22,
+          blending: AdditiveBlending,
+          depthWrite: false,
+        }),
+      ),
+    );
+    atmosHalo.scale.setScalar(EARTH_RADIUS * 2.45);
+    this.earthGroup.add(atmosHalo);
+
     const minorGridGeo = this.trackGeometry(
       buildGraticuleGeometry(EARTH_RADIUS + 0.025, 15, false),
     );
     const minorGridMat = this.trackMaterial(
       new LineBasicMaterial({
-        color: 0x38bdf8,
+        color: 0x4a647a,
         transparent: true,
-        opacity: 0.15,
+        opacity: 0.14,
       }),
     );
-    this.earthGroup.add(new LineSegments(minorGridGeo, minorGridMat));
+    this.earthMinorGrid = new LineSegments(minorGridGeo, minorGridMat);
+    this.earthGroup.add(this.earthMinorGrid);
 
     const majorGridGeo = this.trackGeometry(
       buildGraticuleGeometry(EARTH_RADIUS + 0.03, 15, true),
     );
     const majorGridMat = this.trackMaterial(
       new LineBasicMaterial({
-        color: 0x38bdf8,
+        color: 0x4a647a,
         transparent: true,
-        opacity: 0.34,
+        opacity: 0.30,
       }),
     );
-    this.earthGroup.add(new LineSegments(majorGridGeo, majorGridMat));
+    this.earthMajorGrid = new LineSegments(majorGridGeo, majorGridMat);
+    this.earthGroup.add(this.earthMajorGrid);
 
-    this.observerMarker = this.buildCityMarker(0x38bdf8, 0.18, 0.26);
-    this.brasiliaMarker = this.buildCityMarker(0xfbbf24, 0.2, 0.28);
+    this.observerMarker = this.buildCityMarker(0x1fc8d4, 0.18, 0.26);
+    this.brasiliaMarker = this.buildCityMarker(0xe8b024, 0.2, 0.28);
     this.positionMarkerOnGlobe(
       this.brasiliaMarker,
       BRAZIL_CAPITAL.lat,
@@ -551,7 +791,7 @@ export class SkyGlobeRenderer {
 
     // Live ISS orbit marker + nadir beam + ground ring
     this.issOrbitGroup = new Group();
-    const issMat = this.trackMaterial(new MeshBasicMaterial({ color: 0x34d399 }));
+    const issMat = this.trackMaterial(new MeshBasicMaterial({ color: 0x2ecc8f }));
     const issCore = new Mesh(
       this.trackGeometry(new OctahedronGeometry(0.16, 0)),
       issMat,
@@ -570,7 +810,7 @@ export class SkyGlobeRenderer {
     );
     const nadirMat = this.trackMaterial(
       new LineBasicMaterial({
-        color: 0x34d399,
+        color: 0x2ecc8f,
         transparent: true,
         opacity: 0.55,
       }),
@@ -581,7 +821,7 @@ export class SkyGlobeRenderer {
     const footGeo = this.trackGeometry(new RingGeometry(0.12, 0.18, 20));
     const footMat = this.trackMaterial(
       new MeshBasicMaterial({
-        color: 0x34d399,
+        color: 0x2ecc8f,
         side: DoubleSide,
         transparent: true,
         opacity: 0.72,
@@ -638,7 +878,7 @@ export class SkyGlobeRenderer {
     const groundGeo = this.trackGeometry(new CircleGeometry(240, 48));
     groundGeo.rotateX(-Math.PI / 2);
     const groundMat = this.trackMaterial(
-      new MeshBasicMaterial({ color: 0x050a14 }),
+      new MeshBasicMaterial({ color: 0x0a0d12 }),
     );
     const ground = new Mesh(groundGeo, groundMat);
     ground.position.y = -0.15;
@@ -652,36 +892,40 @@ export class SkyGlobeRenderer {
 
     const gridMat = this.trackMaterial(
       new LineBasicMaterial({
-        color: 0x3b6ea5,
+        color: 0x3b4d5e,
         transparent: true,
-        opacity: 0.22,
+        opacity: 0.26,
       }),
     );
     const horizonMat = this.trackMaterial(
       new LineBasicMaterial({
-        color: 0x60a5fa,
+        color: 0x1fc8d4,
         transparent: true,
         opacity: 0.45,
       }),
     );
     const altMat = this.trackMaterial(
       new LineBasicMaterial({
-        color: 0x94b3e0,
+        color: 0x6b8299,
         transparent: true,
-        opacity: 0.08,
+        opacity: 0.11,
       }),
     );
 
+    this.surfaceGridLines = new LineSegments(grid, gridMat);
+    this.surfaceHorizonLines = new LineSegments(horizon, horizonMat);
+    this.surfaceAltGuidesLines = new LineSegments(altGuides, altMat);
+
     this.surfaceGroup.add(
-      new LineSegments(grid, gridMat),
-      new LineSegments(horizon, horizonMat),
-      new LineSegments(altGuides, altMat),
+      this.surfaceGridLines,
+      this.surfaceHorizonLines,
+      this.surfaceAltGuidesLines,
     );
   }
 
   private buildSolarBodies(): void {
-    const sharedSphere = this.trackGeometry(new SphereGeometry(1, 16, 12));
-    const saturnRingGeo = this.trackGeometry(new RingGeometry(1.45, 2.35, 32));
+    const sharedSphere = this.trackGeometry(new SphereGeometry(1, 24, 16));
+    const saturnRingGeo = this.trackGeometry(new RingGeometry(1.45, 2.35, 36));
 
     const bodyIds = [
       'Sun',
@@ -710,11 +954,21 @@ export class SkyGlobeRenderer {
       const group = new Group();
       const radius = BODY_VISUAL_RADIUS[id] ?? 2.5;
       const color = bodyColors[id] ?? '#ffffff';
+      const tex =
+        id === 'Sun'
+          ? this.textures.sun
+          : id === 'Moon'
+            ? this.textures.moon
+            : this.textures.planets[id];
 
       const sphereMat = this.trackMaterial(
-        new MeshBasicMaterial({ color }),
+        new MeshBasicMaterial({
+          color: tex ? '#ffffff' : color,
+          map: tex,
+        }),
       );
       const sphere = new Mesh(sharedSphere, sphereMat);
+      sphere.name = 'body-sphere';
       sphere.scale.setScalar(radius);
       group.add(sphere);
 
@@ -723,22 +977,23 @@ export class SkyGlobeRenderer {
           map: this.glowTexture,
           color,
           transparent: true,
-          opacity: id === 'Sun' ? 0.42 : 0.26,
+          opacity: id === 'Sun' ? 0.44 : 0.24,
           blending: AdditiveBlending,
           depthWrite: false,
         }),
       );
       const glow = new Sprite(glowMat);
-      glow.scale.setScalar(radius * (id === 'Sun' ? 3.8 : 3.0));
+      glow.scale.setScalar(radius * (id === 'Sun' ? 3.8 : 2.8));
       group.add(glow);
 
       if (id === 'Saturn') {
         const ringMat = this.trackMaterial(
           new MeshBasicMaterial({
-            color: '#e7d29b',
+            color: '#ffffff',
+            map: this.textures.saturnRing,
             side: DoubleSide,
             transparent: true,
-            opacity: 0.85,
+            opacity: 0.92,
           }),
         );
         const ring = new Mesh(saturnRingGeo, ringMat);
@@ -753,7 +1008,7 @@ export class SkyGlobeRenderer {
 
     // Surface mode ISS marker
     this.issSkyMarker = new Group();
-    const issMat = this.trackMaterial(new MeshBasicMaterial({ color: 0x34d399 }));
+    const issMat = this.trackMaterial(new MeshBasicMaterial({ color: 0x2ecc8f }));
     const issCore = new Mesh(
       this.trackGeometry(new OctahedronGeometry(1.6, 0)),
       issMat,
@@ -766,7 +1021,7 @@ export class SkyGlobeRenderer {
       this.trackMaterial(
         new SpriteMaterial({
           map: this.glowTexture,
-          color: 0x34d399,
+          color: 0x2ecc8f,
           transparent: true,
           opacity: 0.48,
           blending: AdditiveBlending,
@@ -778,6 +1033,225 @@ export class SkyGlobeRenderer {
     this.issSkyMarker.add(issCore, issBar, issGlow);
     this.issSkyMarker.visible = false;
     this.bodiesGroup.add(this.issSkyMarker);
+  }
+
+  private buildAsteroidResources(): void {
+    this.asteroidGeos = [
+      this.trackGeometry(createDeformedRockGeometry(0.18, 11)),
+      this.trackGeometry(createDeformedRockGeometry(0.18, 29)),
+      this.trackGeometry(createDeformedRockGeometry(0.18, 47)),
+    ];
+    this.asteroidPhaMat = this.trackMaterial(
+      new MeshBasicMaterial({
+        color: 0xff8f62,
+        map: this.textures.asteroidRock,
+      }),
+    );
+    this.asteroidNormalMat = this.trackMaterial(
+      new MeshBasicMaterial({
+        color: 0xf2d184,
+        map: this.textures.asteroidRock,
+      }),
+    );
+    this.asteroidPhaGlowMat = this.trackMaterial(
+      new SpriteMaterial({
+        map: this.glowTexture,
+        color: 0xe85a24,
+        transparent: true,
+        opacity: 0.56,
+        blending: AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    this.asteroidNormalGlowMat = this.trackMaterial(
+      new SpriteMaterial({
+        map: this.glowTexture,
+        color: 0xe8b024,
+        transparent: true,
+        opacity: 0.44,
+        blending: AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    this.asteroidTrailMat = this.trackMaterial(
+      new LineBasicMaterial({
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.7,
+        depthWrite: false,
+      }),
+    );
+
+    this.asteroidsOrbitGroup = new Group();
+    this.asteroidsSkyGroup = new Group();
+    this.earthGroup.add(this.asteroidsOrbitGroup);
+    this.bodiesGroup.add(this.asteroidsSkyGroup);
+  }
+
+  private ensureAsteroidPoolSize(
+    pool: AsteroidMarkerVisual[],
+    parent: Group,
+    targetCount: number,
+    glowScale: number,
+  ): void {
+    while (pool.length < targetCount) {
+      const group = new Group();
+      const geo = this.asteroidGeos[pool.length % this.asteroidGeos.length];
+      const mesh = new Mesh(geo, this.asteroidNormalMat);
+      const glow = new Sprite(this.asteroidNormalGlowMat);
+      glow.scale.setScalar(glowScale);
+      group.add(mesh, glow);
+      group.visible = false;
+      parent.add(group);
+      pool.push({ group, mesh, glow });
+    }
+  }
+
+  private updateAsteroids3D(
+    state: GlobeRenderState,
+    isOrbit: boolean,
+  ): void {
+    const list = state.showAsteroids ? state.asteroidPositions : [];
+
+    if (!isOrbit || list.length === 0) {
+      this.asteroidsOrbitGroup.visible = false;
+      if (this.asteroidTrailsLine) {
+        this.asteroidTrailsLine.visible = false;
+      }
+    }
+
+    if (isOrbit || list.length === 0) {
+      this.asteroidsSkyGroup.visible = false;
+    }
+
+    if (list.length === 0) return;
+
+    const spinPhase = (state.date.getTime() / 60_000) * 0.15;
+
+    if (isOrbit) {
+      this.asteroidsOrbitGroup.visible = true;
+      this.ensureAsteroidPoolSize(
+        this.orbitAsteroidPool,
+        this.asteroidsOrbitGroup,
+        list.length,
+        1.45,
+      );
+
+      let totalSegVertices = 0;
+      for (let i = 0; i < this.orbitAsteroidPool.length; i++) {
+        const entry = this.orbitAsteroidPool[i];
+        if (i >= list.length) {
+          entry.group.visible = false;
+          continue;
+        }
+        const ast = list[i];
+        entry.group.visible = true;
+        entry.group.position.set(ast.orbitPos.x, ast.orbitPos.y, ast.orbitPos.z);
+        entry.mesh.material = ast.item.hazardous
+          ? this.asteroidPhaMat
+          : this.asteroidNormalMat;
+        entry.glow.material = ast.item.hazardous
+          ? this.asteroidPhaGlowMat
+          : this.asteroidNormalGlowMat;
+        const s = ast.visualScale;
+        entry.mesh.scale.set(1.18 * s, 0.84 * s, 0.96 * s);
+        entry.mesh.rotation.set(
+          spinPhase + i * 0.9,
+          spinPhase * 0.7 + i * 1.4,
+          i * 0.5,
+        );
+        entry.glow.scale.setScalar(0.85 * s);
+        totalSegVertices += Math.max(0, ast.trailOrbitPoints.length - 1) * 2;
+      }
+
+      if (totalSegVertices > 0) {
+        if (
+          !this.asteroidTrailsLine ||
+          this.asteroidTrailsVertexCapacity !== totalSegVertices
+        ) {
+          if (this.asteroidTrailsLine) {
+            this.asteroidsOrbitGroup.remove(this.asteroidTrailsLine);
+            this.asteroidTrailsLine.geometry.dispose();
+            this.asteroidTrailsLine = null;
+          }
+          const geo = new BufferGeometry();
+          geo.setAttribute(
+            'position',
+            new Float32BufferAttribute(new Float32Array(totalSegVertices * 3), 3),
+          );
+          geo.setAttribute(
+            'color',
+            new Float32BufferAttribute(new Float32Array(totalSegVertices * 3), 3),
+          );
+          this.asteroidTrailsLine = new LineSegments(geo, this.asteroidTrailMat);
+          this.asteroidTrailsVertexCapacity = totalSegVertices;
+          this.asteroidsOrbitGroup.add(this.asteroidTrailsLine);
+        }
+
+        const posAttr = this.asteroidTrailsLine.geometry.getAttribute(
+          'position',
+        ) as Float32BufferAttribute;
+        const colAttr = this.asteroidTrailsLine.geometry.getAttribute(
+          'color',
+        ) as Float32BufferAttribute;
+
+        let vIdx = 0;
+        for (const ast of list) {
+          const pts = ast.trailOrbitPoints;
+          const rHead = ast.item.hazardous ? 0.91 : 0.91;
+          const gHead = ast.item.hazardous ? 0.35 : 0.69;
+          const bHead = ast.item.hazardous ? 0.14 : 0.14;
+          const segCount = Math.max(1, pts.length - 1);
+          for (let j = 0; j < pts.length - 1; j++) {
+            const t1 = j / segCount;
+            const t2 = (j + 1) / segCount;
+            const fade1 = 0.14 + t1 * 0.76;
+            const fade2 = 0.14 + t2 * 0.76;
+
+            posAttr.setXYZ(vIdx, pts[j].x, pts[j].y, pts[j].z);
+            colAttr.setXYZ(vIdx, rHead * fade1, gHead * fade1, bHead * fade1);
+            vIdx++;
+
+            posAttr.setXYZ(vIdx, pts[j + 1].x, pts[j + 1].y, pts[j + 1].z);
+            colAttr.setXYZ(vIdx, rHead * fade2, gHead * fade2, bHead * fade2);
+            vIdx++;
+          }
+        }
+        posAttr.needsUpdate = true;
+        colAttr.needsUpdate = true;
+        this.asteroidTrailsLine.visible = true;
+      }
+    } else {
+      this.asteroidsSkyGroup.visible = true;
+      this.ensureAsteroidPoolSize(
+        this.skyAsteroidPool,
+        this.asteroidsSkyGroup,
+        list.length,
+        10.5,
+      );
+
+      for (let i = 0; i < this.skyAsteroidPool.length; i++) {
+        const entry = this.skyAsteroidPool[i];
+        if (i >= list.length || list[i].altitude < 0) {
+          entry.group.visible = false;
+          continue;
+        }
+        const ast = list[i];
+        const skyVec = altAzToLocalVec3(ast.altitude, ast.azimuth, 355);
+        entry.group.visible = true;
+        entry.group.position.set(skyVec.x, skyVec.y, skyVec.z);
+        entry.mesh.material = ast.item.hazardous
+          ? this.asteroidPhaMat
+          : this.asteroidNormalMat;
+        entry.glow.material = ast.item.hazardous
+          ? this.asteroidPhaGlowMat
+          : this.asteroidNormalGlowMat;
+        const s = 16.0 * ast.visualScale;
+        entry.mesh.scale.set(1.18 * s, 0.84 * s, 0.96 * s);
+        entry.mesh.rotation.set(spinPhase + i, spinPhase * 0.6 + i, i * 0.4);
+        entry.glow.scale.setScalar(10.5 * ast.visualScale);
+      }
+    }
   }
 
   private positionMarkerOnGlobe(
@@ -937,7 +1411,7 @@ export class SkyGlobeRenderer {
     if (!this.constellationMaterial) {
       this.constellationMaterial = this.trackMaterial(
         new LineBasicMaterial({
-          color: 0x6ba7ff,
+          color: 0x5b7f9e,
           transparent: true,
           opacity: 0.24,
           depthWrite: false,
@@ -974,7 +1448,7 @@ export class SkyGlobeRenderer {
     if (!this.coastlineMaterial) {
       this.coastlineMaterial = this.trackMaterial(
         new LineBasicMaterial({
-          color: 0x5eead4,
+          color: 0x22c3c8,
           transparent: true,
           opacity: 0.72,
         }),
@@ -1019,6 +1493,9 @@ export class SkyGlobeRenderer {
       if (this.starMaterial) {
         this.starMaterial.uniforms.uPixelRatio.value = this.dpr;
       }
+      if (this.milkyWayMaterial) {
+        this.milkyWayMaterial.uniforms.uPixelRatio.value = this.dpr;
+      }
     }
 
     this.requestRender();
@@ -1027,17 +1504,17 @@ export class SkyGlobeRenderer {
 
   private updateSkyDomeColors(sunAlt: number): void {
     if (sunAlt > 5) {
-      this.tmpZenithColor.set('#103563');
-      this.tmpHorizonColor.set('#396ca8');
+      this.tmpZenithColor.set('#10263f');
+      this.tmpHorizonColor.set('#2c4b6e');
     } else if (sunAlt > -6) {
-      this.tmpZenithColor.set('#0a1632');
-      this.tmpHorizonColor.set('#3a2d4c');
+      this.tmpZenithColor.set('#0b1424');
+      this.tmpHorizonColor.set('#302636');
     } else if (sunAlt > -18) {
-      this.tmpZenithColor.set('#050b1a');
-      this.tmpHorizonColor.set('#122244');
+      this.tmpZenithColor.set('#080d16');
+      this.tmpHorizonColor.set('#132133');
     } else {
-      this.tmpZenithColor.set('#030712');
-      this.tmpHorizonColor.set('#0b1733');
+      this.tmpZenithColor.set('#07090d');
+      this.tmpHorizonColor.set('#0e1622');
     }
     this.skyDomeMaterial.uniforms.uZenithColor.value.copy(this.tmpZenithColor);
     this.skyDomeMaterial.uniforms.uHorizonColor.value.copy(this.tmpHorizonColor);
@@ -1061,7 +1538,7 @@ export class SkyGlobeRenderer {
   private renderNow(): void {
     if (!this.glRenderer || this.webglLost) {
       this.overlayCtx.clearRect(0, 0, this.viewWidth, this.viewHeight);
-      this.onTargetsUpdated([]);
+      this.onTargetsUpdated([], -30);
       return;
     }
 
@@ -1075,6 +1552,10 @@ export class SkyGlobeRenderer {
     if (this.constellationLines) {
       this.constellationLines.visible = state.showConstellations;
     }
+    this.earthMinorGrid.visible = state.showGrid;
+    this.earthMajorGrid.visible = state.showGrid;
+    this.surfaceGridLines.visible = state.showGrid;
+    this.surfaceAltGuidesLines.visible = state.showGrid;
 
     const bodies = getSolarSystemBodies(date, location);
     const skyCtx = computeSkyContext(date, location);
@@ -1085,6 +1566,7 @@ export class SkyGlobeRenderer {
     if (cameraMode === 'orbit') {
       this.earthGroup.visible = true;
       this.surfaceGroup.visible = false;
+      this.updateAsteroids3D(state, true);
 
       // Rotate celestial sky around Earth (+Y) by -GMST
       this.celestialGroup.quaternion.setFromAxisAngle(
@@ -1152,33 +1634,53 @@ export class SkyGlobeRenderer {
       }
       this.issSkyMarker.visible = false;
 
-      // Solar system bodies in Earth-fixed space
+      // Solar system bodies in Earth-fixed space at navigable scenic distances
+      const spinAngle = (date.getTime() / 60_000) * 0.04;
       const bodyPositions = new Map<string, Vector3>();
       for (const body of bodies) {
         const vis = this.bodyVisuals.get(body.id);
         if (!vis) continue;
+        const orbitDist = ORBIT_BODY_DISTANCES[body.id] ?? 180;
         const p = altAzToEcefVec3(
           body.altitude,
           body.azimuth,
           location.lat,
           location.lon,
-          BODY_RADIUS,
+          orbitDist,
         );
         vis.group.visible = true;
         vis.group.position.set(p.x, p.y, p.z);
+        vis.group.scale.setScalar(ORBIT_BODY_SCALES[body.id] ?? 1.0);
+        const sphereChild = vis.group.getObjectByName('body-sphere');
+        if (sphereChild) {
+          sphereChild.rotation.y = spinAngle;
+        }
         bodyPositions.set(body.id, vis.group.position);
       }
 
-      // Orbit camera looking at Earth center
-      const camVec = latLonToGlobeVec3(
-        state.orbitCamera.latDeg,
-        state.orbitCamera.lonDeg,
-        state.orbitCamera.distance,
-      );
-      this.camera.fov = 45;
-      this.camera.position.set(camVec.x, camVec.y, camVec.z);
-      this.camera.up.set(0, 1, 0);
-      this.camera.lookAt(0, 0, 0);
+      // Orbit camera: Earth-centered or free-flight 3D spacecraft mode
+      if (state.flightCamera.freeFlight) {
+        const { pos, yawRad, pitchRad } = state.flightCamera;
+        const { forward, up } = getFlightBasis(yawRad, pitchRad);
+        this.camera.fov = 52;
+        this.camera.position.set(pos.x, pos.y, pos.z);
+        this.camera.up.set(up.x, up.y, up.z);
+        this.camera.lookAt(
+          pos.x + forward.x,
+          pos.y + forward.y,
+          pos.z + forward.z,
+        );
+      } else {
+        const camVec = latLonToGlobeVec3(
+          state.orbitCamera.latDeg,
+          state.orbitCamera.lonDeg,
+          state.orbitCamera.distance,
+        );
+        this.camera.fov = 45;
+        this.camera.position.set(camVec.x, camVec.y, camVec.z);
+        this.camera.up.set(0, 1, 0);
+        this.camera.lookAt(0, 0, 0);
+      }
       this.camera.updateProjectionMatrix();
       this.camera.updateMatrixWorld();
 
@@ -1186,16 +1688,23 @@ export class SkyGlobeRenderer {
         this.starMaterial.uniforms.uAlphaScale.value = 1.0;
         this.starMaterial.uniforms.uSizeScale.value = 1.0;
       }
+      if (this.milkyWayMaterial) {
+        this.milkyWayMaterial.uniforms.uAlphaScale.value = 1.0;
+      }
+      for (const ds of this.deepSkyEntries) {
+        (ds.sprite.material as SpriteMaterial).opacity = 0.78;
+      }
       if (this.constellationMaterial) {
         this.constellationMaterial.opacity = 0.24;
       }
 
       this.glRenderer.render(this.scene, this.camera);
-      this.renderOverlayOrbit(state, bodies, bodyPositions, issOrbitPos);
+      this.renderOverlayOrbit(state, bodies, bodyPositions, issOrbitPos, sunAlt);
     } else {
       // Surface mode: observer at (0, 0, 0) looking out into open sky
       this.earthGroup.visible = false;
       this.surfaceGroup.visible = true;
+      this.updateAsteroids3D(state, false);
 
       const { rowX, rowY, rowZ } = getEquatorialToLocalBasisRows(
         location.lat,
@@ -1232,6 +1741,12 @@ export class SkyGlobeRenderer {
         this.starMaterial.uniforms.uAlphaScale.value = starAlphaScale;
         this.starMaterial.uniforms.uSizeScale.value = starSizeScale;
       }
+      if (this.milkyWayMaterial) {
+        this.milkyWayMaterial.uniforms.uAlphaScale.value = starAlphaScale;
+      }
+      for (const ds of this.deepSkyEntries) {
+        (ds.sprite.material as SpriteMaterial).opacity = 0.78 * starAlphaScale;
+      }
       if (this.constellationMaterial) {
         this.constellationMaterial.opacity = sunAlt > 5 ? 0.14 : 0.24;
       }
@@ -1247,6 +1762,7 @@ export class SkyGlobeRenderer {
         }
         const p = altAzToLocalVec3(body.altitude, body.azimuth, BODY_RADIUS);
         vis.group.visible = true;
+        vis.group.scale.setScalar(1.0);
         vis.group.position.set(p.x, p.y, p.z);
         bodyPositions.set(body.id, vis.group.position);
       }
@@ -1292,6 +1808,7 @@ export class SkyGlobeRenderer {
         issSkyPos,
         skyCtx,
         starAlphaScale,
+        sunAlt,
       );
     }
   }
@@ -1301,6 +1818,7 @@ export class SkyGlobeRenderer {
     bodies: SolarSystemBodyInfo[],
     bodyPositions: Map<string, Vector3>,
     issOrbitPos: Vector3 | null,
+    sunAlt: number,
   ): void {
     const ctx = this.overlayCtx;
     const w = this.viewWidth;
@@ -1373,7 +1891,7 @@ export class SkyGlobeRenderer {
           p.x + 10,
           p.y,
           'left',
-          '600 11.5px system-ui, -apple-system, sans-serif',
+          '600 11px "Chakra Petch", system-ui, sans-serif',
           body.color,
           1,
         );
@@ -1391,6 +1909,7 @@ export class SkyGlobeRenderer {
         distanceKm: body.distanceKm,
         phaseName: body.phaseName,
         phaseFraction: body.phaseFraction,
+        worldPos: { x: pos.x, y: pos.y, z: pos.z },
       });
     }
 
@@ -1416,8 +1935,8 @@ export class SkyGlobeRenderer {
               p.x + 10,
               p.y,
               'left',
-              '600 11px system-ui, -apple-system, sans-serif',
-              '#6ee7b7',
+              '600 10.5px "JetBrains Mono", ui-monospace, monospace',
+              '#2ecc8f',
               1,
             );
           }
@@ -1434,9 +1953,113 @@ export class SkyGlobeRenderer {
             velocityKmh: telemetry.velocityKmh,
             orbitalAltKm: telemetry.altitudeKm,
             visibility: telemetry.visibility,
+            worldPos: { x: issOrbitPos.x, y: issOrbitPos.y, z: issOrbitPos.z },
           });
         }
       }
+    }
+
+    // 2.5 Real-time Near-Earth Asteroids in orbit
+    if (state.showAsteroids) {
+      for (const ast of state.asteroidPositions) {
+        if (
+          isRayBlockedBySphere(
+            camPos,
+            ast.orbitPos,
+            EARTH_RADIUS * 0.995,
+          )
+        ) {
+          continue;
+        }
+        const p = this.projectWorldPoint(
+          ast.orbitPos.x,
+          ast.orbitPos.y,
+          ast.orbitPos.z,
+        );
+        if (!p.inFront || p.x < -30 || p.x > w + 30 || p.y < -30 || p.y > h + 30) {
+          continue;
+        }
+        if (state.showLabels) {
+          tryPlaceLabel(
+            ast.item.name.replace(/\s*\(exemplo offline\)\s*/i, ''),
+            p.x + 12,
+            p.y,
+            'left',
+            '600 10px "JetBrains Mono", ui-monospace, monospace',
+            ast.item.hazardous ? '#e85a24' : '#e8b024',
+            0.95,
+          );
+        }
+        targets.push({
+          id: `asteroid:${ast.item.id}`,
+          name: ast.item.name,
+          kind: 'asteroid',
+          x: p.x,
+          y: p.y,
+          altitude: ast.altitude,
+          azimuth: ast.azimuth,
+          magnitude: ast.item.hazardous ? 14.5 : 16.2,
+          distanceKm: ast.currentDistanceKm,
+          missDistanceKm: ast.item.missDistanceKm,
+          missDistanceLunar: ast.item.missDistanceLunar,
+          velocityKmh: ast.item.velocityKmh,
+          diameterMinM: ast.item.diameterMinM,
+          diameterMaxM: ast.item.diameterMaxM,
+          hazardous: ast.item.hazardous,
+          closeApproachDate: ast.item.closeApproachDate,
+          hoursFromClosestApproach: ast.hoursFromClosestApproach,
+          subLatDeg: ast.subLatDeg,
+          subLonDeg: ast.subLonDeg,
+          simulatedTrack: true,
+          worldPos: { x: ast.orbitPos.x, y: ast.orbitPos.y, z: ast.orbitPos.z },
+        });
+      }
+    }
+
+    // 2.8 Deep-sky Supernova Remnants, Nebulae & Galaxies
+    const rotQuatDs = this.celestialGroup.quaternion;
+    const skyCtxOrbit = computeSkyContext(state.date, state.location);
+    for (const ds of this.deepSkyEntries) {
+      const worldPos = this.tmpVec
+        .copy(ds.eqDir)
+        .applyQuaternion(rotQuatDs)
+        .multiplyScalar(DEEP_SKY_RADIUS);
+      const wx = worldPos.x;
+      const wy = worldPos.y;
+      const wz = worldPos.z;
+      if (isRayBlockedBySphere(camPos, { x: wx, y: wy, z: wz }, EARTH_RADIUS * 0.995)) {
+        continue;
+      }
+      const p = this.projectWorldPoint(wx, wy, wz);
+      if (!p.inFront || p.x < -30 || p.x > w + 30 || p.y < -30 || p.y > h + 30) {
+        continue;
+      }
+      if (state.showLabels) {
+        tryPlaceLabel(
+          ds.meta.name,
+          p.x + 12,
+          p.y,
+          'left',
+          '500 10px "JetBrains Mono", ui-monospace, monospace',
+          ds.meta.colorPrimary,
+          0.86,
+        );
+      }
+      const hor = fastRaDecToAltAz(skyCtxOrbit, ds.meta.raHours, ds.meta.decDeg);
+      targets.push({
+        id: `deepsky:${ds.meta.id}`,
+        name: ds.meta.name,
+        kind: 'deepsky',
+        x: p.x,
+        y: p.y,
+        altitude: hor.altitude,
+        azimuth: hor.azimuth,
+        magnitude: ds.meta.magnitude,
+        distanceLy: ds.meta.distanceLy,
+        category: ds.meta.category,
+        description: ds.meta.description,
+        worldPos: { x: wx, y: wy, z: wz },
+      });
     }
 
     // 3. City markers on visible hemisphere (observer city + Brasília capital)
@@ -1463,8 +2086,8 @@ export class SkyGlobeRenderer {
           p.x + 9,
           p.y - 6,
           'left',
-          '600 11px system-ui, -apple-system, sans-serif',
-          sameAsCapital ? '#fcd34d' : '#7dd3fc',
+          '600 10.5px "JetBrains Mono", ui-monospace, monospace',
+          sameAsCapital ? '#e8b024' : '#1fc8d4',
           0.95,
         );
       }
@@ -1484,8 +2107,8 @@ export class SkyGlobeRenderer {
             p.x + 9,
             p.y + 6,
             'left',
-            '600 10.5px system-ui, -apple-system, sans-serif',
-            '#fcd34d',
+            '600 10px "JetBrains Mono", ui-monospace, monospace',
+            '#e8b024',
             0.92,
           );
         }
@@ -1514,7 +2137,7 @@ export class SkyGlobeRenderer {
       }
 
       const hor = fastRaDecToAltAz(
-        computeSkyContext(state.date, state.location),
+        skyCtxOrbit,
         star.ra,
         star.dec,
       );
@@ -1527,6 +2150,7 @@ export class SkyGlobeRenderer {
         altitude: hor.altitude,
         azimuth: hor.azimuth,
         magnitude: star.mag,
+        worldPos: { x: wx, y: wy, z: wz },
       });
 
       if (state.showLabels && star.mag <= 1.85) {
@@ -1535,8 +2159,8 @@ export class SkyGlobeRenderer {
           p.x + 7,
           p.y,
           'left',
-          '10.5px system-ui, -apple-system, sans-serif',
-          '#dbe7ff',
+          '500 10px "Chakra Petch", system-ui, sans-serif',
+          '#eae6dc',
           0.78,
         );
       }
@@ -1568,16 +2192,15 @@ export class SkyGlobeRenderer {
             p.x,
             p.y,
             'center',
-            '500 10px system-ui, -apple-system, sans-serif',
-            'rgba(148, 192, 248, 0.5)',
+            '600 9.5px "Chakra Petch", system-ui, sans-serif',
+            'rgba(162, 169, 176, 0.56)',
             1,
           );
         }
       }
     }
 
-    this.drawSelectionReticleIfMatched(ctx, state.selectedId, targets);
-    this.onTargetsUpdated(targets);
+    this.onTargetsUpdated(targets, sunAlt);
   }
 
   private renderOverlaySurface(
@@ -1587,6 +2210,7 @@ export class SkyGlobeRenderer {
     issSkyPos: Vector3 | null,
     skyCtx: ReturnType<typeof computeSkyContext>,
     starAlphaScale: number,
+    sunAlt: number,
   ): void {
     const ctx = this.overlayCtx;
     const w = this.viewWidth;
@@ -1647,7 +2271,7 @@ export class SkyGlobeRenderer {
           p.x + 11,
           p.y,
           'left',
-          '600 11.5px system-ui, -apple-system, sans-serif',
+          '600 11px "Chakra Petch", system-ui, sans-serif',
           body.color,
           1,
         );
@@ -1681,8 +2305,8 @@ export class SkyGlobeRenderer {
               p.x + 11,
               p.y,
               'left',
-              '600 11px system-ui, -apple-system, sans-serif',
-              '#6ee7b7',
+              '600 10.5px "JetBrains Mono", ui-monospace, monospace',
+              '#2ecc8f',
               1,
             );
           }
@@ -1709,7 +2333,7 @@ export class SkyGlobeRenderer {
           bearingVec.z,
         );
         if (p.inFront && p.x >= 10 && p.x <= w - 10 && p.y >= 10 && p.y <= h - 10) {
-          ctx.fillStyle = 'rgba(52, 211, 153, 0.8)';
+          ctx.fillStyle = 'rgba(46, 204, 143, 0.85)';
           ctx.beginPath();
           ctx.arc(p.x, p.y, 3, 0, Math.PI * 2);
           ctx.fill();
@@ -1719,12 +2343,57 @@ export class SkyGlobeRenderer {
               p.x,
               p.y + 13,
               'center',
-              '600 9.5px system-ui, -apple-system, sans-serif',
-              'rgba(52, 211, 153, 0.82)',
+              '600 9.5px "JetBrains Mono", ui-monospace, monospace',
+              'rgba(46, 204, 143, 0.85)',
               1,
             );
           }
         }
+      }
+    }
+
+    // 2.5 Real-time Near-Earth Asteroids above horizon
+    if (state.showAsteroids) {
+      for (const ast of state.asteroidPositions) {
+        if (ast.altitude < 0) continue;
+        const worldPos = altAzToLocalVec3(ast.altitude, ast.azimuth, 355);
+        const p = this.projectWorldPoint(worldPos.x, worldPos.y, worldPos.z);
+        if (!p.inFront || p.x < -30 || p.x > w + 30 || p.y < -30 || p.y > h + 30) {
+          continue;
+        }
+        if (state.showLabels) {
+          tryPlaceLabel(
+            ast.item.name.replace(/\s*\(exemplo offline\)\s*/i, ''),
+            p.x + 10,
+            p.y,
+            'left',
+            '600 10px "JetBrains Mono", ui-monospace, monospace',
+            ast.item.hazardous ? '#e85a24' : '#e8b024',
+            0.95,
+          );
+        }
+        targets.push({
+          id: `asteroid:${ast.item.id}`,
+          name: ast.item.name,
+          kind: 'asteroid',
+          x: p.x,
+          y: p.y,
+          altitude: ast.altitude,
+          azimuth: ast.azimuth,
+          magnitude: ast.item.hazardous ? 14.5 : 16.2,
+          distanceKm: ast.currentDistanceKm,
+          missDistanceKm: ast.item.missDistanceKm,
+          missDistanceLunar: ast.item.missDistanceLunar,
+          velocityKmh: ast.item.velocityKmh,
+          diameterMinM: ast.item.diameterMinM,
+          diameterMaxM: ast.item.diameterMaxM,
+          hazardous: ast.item.hazardous,
+          closeApproachDate: ast.item.closeApproachDate,
+          hoursFromClosestApproach: ast.hoursFromClosestApproach,
+          subLatDeg: ast.subLatDeg,
+          subLonDeg: ast.subLonDeg,
+          simulatedTrack: true,
+        });
       }
     }
 
@@ -1744,10 +2413,10 @@ export class SkyGlobeRenderer {
       const p = this.projectWorldPoint(pos.x, pos.y, pos.z);
       if (!p.inFront) continue;
       const color =
-        c.label === 'N' ? '#fb7185' : c.major ? '#cbd5e1' : '#64748b';
+        c.label === 'N' ? '#e85a24' : c.major ? '#eae6dc' : '#6c747e';
       const font = c.major
-        ? '700 12.5px system-ui, -apple-system, sans-serif'
-        : '500 10px system-ui, -apple-system, sans-serif';
+        ? '700 12px "JetBrains Mono", ui-monospace, monospace'
+        : '500 10px "JetBrains Mono", ui-monospace, monospace';
       tryPlaceLabel(c.label, p.x, p.y, 'center', font, color, 1);
     }
 
@@ -1767,7 +2436,7 @@ export class SkyGlobeRenderer {
       const bsbVec = altAzToLocalVec3(0, bsbAz, HORIZON_RADIUS);
       const p = this.projectWorldPoint(bsbVec.x, bsbVec.y, bsbVec.z);
       if (p.inFront && p.x >= 10 && p.x <= w - 10 && p.y >= 10 && p.y <= h - 10) {
-        ctx.fillStyle = '#fbbf24';
+        ctx.fillStyle = '#e8b024';
         ctx.beginPath();
         ctx.arc(p.x, p.y, 3.2, 0, Math.PI * 2);
         ctx.fill();
@@ -1777,8 +2446,8 @@ export class SkyGlobeRenderer {
             p.x,
             p.y - 12,
             'center',
-            '600 10px system-ui, -apple-system, sans-serif',
-            '#fcd34d',
+            '600 10px "JetBrains Mono", ui-monospace, monospace',
+            '#e8b024',
             0.9,
           );
         }
@@ -1813,9 +2482,44 @@ export class SkyGlobeRenderer {
           p.x + 8,
           p.y,
           'left',
-          '11px system-ui, -apple-system, sans-serif',
-          '#dbe7ff',
+          '500 10.5px "Chakra Petch", system-ui, sans-serif',
+          '#eae6dc',
           0.78 * starAlphaScale,
+        );
+      }
+    }
+
+    // 4.5 Deep-sky Supernova Remnants, Nebulae & Galaxies above horizon
+    for (const ds of this.deepSkyEntries) {
+      const hor = fastRaDecToAltAz(skyCtx, ds.meta.raHours, ds.meta.decDeg);
+      if (hor.altitude < 0) continue;
+      const worldPos = altAzToLocalVec3(hor.altitude, hor.azimuth, DEEP_SKY_RADIUS);
+      const p = this.projectWorldPoint(worldPos.x, worldPos.y, worldPos.z);
+      if (!p.inFront || p.x < -30 || p.x > w + 30 || p.y < -30 || p.y > h + 30) {
+        continue;
+      }
+      targets.push({
+        id: `deepsky:${ds.meta.id}`,
+        name: ds.meta.name,
+        kind: 'deepsky',
+        x: p.x,
+        y: p.y,
+        altitude: hor.altitude,
+        azimuth: hor.azimuth,
+        magnitude: ds.meta.magnitude,
+        distanceLy: ds.meta.distanceLy,
+        category: ds.meta.category,
+        description: ds.meta.description,
+      });
+      if (state.showLabels) {
+        tryPlaceLabel(
+          ds.meta.name,
+          p.x + 12,
+          p.y,
+          'left',
+          '500 10px "JetBrains Mono", ui-monospace, monospace',
+          ds.meta.colorPrimary,
+          0.85 * starAlphaScale,
         );
       }
     }
@@ -1836,39 +2540,15 @@ export class SkyGlobeRenderer {
             p.x,
             p.y,
             'center',
-            '500 10.5px system-ui, -apple-system, sans-serif',
-            'rgba(148, 192, 248, 0.52)',
+            '600 10px "Chakra Petch", system-ui, sans-serif',
+            'rgba(162, 169, 176, 0.56)',
             1,
           );
         }
       }
     }
 
-    this.drawSelectionReticleIfMatched(ctx, state.selectedId, targets);
-    this.onTargetsUpdated(targets);
-  }
-
-  private drawSelectionReticleIfMatched(
-    ctx: CanvasRenderingContext2D,
-    selectedId: string | null,
-    targets: HitTarget[],
-  ): void {
-    if (!selectedId) return;
-    const selected = targets.find((t) => t.id === selectedId);
-    if (!selected) return;
-
-    const r = 15;
-    ctx.save();
-    ctx.strokeStyle = '#38bdf8';
-    ctx.lineWidth = 1.5;
-    for (let i = 0; i < 4; i++) {
-      const start = i * (Math.PI / 2) + 0.25;
-      const end = (i + 1) * (Math.PI / 2) - 0.25;
-      ctx.beginPath();
-      ctx.arc(selected.x, selected.y, r, start, end);
-      ctx.stroke();
-    }
-    ctx.restore();
+    this.onTargetsUpdated(targets, sunAlt);
   }
 
   public dispose(): void {
@@ -1882,6 +2562,9 @@ export class SkyGlobeRenderer {
     if (this.coastlineLines) {
       this.coastlineLines.geometry.dispose();
     }
+    if (this.asteroidTrailsLine) {
+      this.asteroidTrailsLine.geometry.dispose();
+    }
     for (const geo of this.disposableGeometries) {
       geo.dispose();
     }
@@ -1889,6 +2572,9 @@ export class SkyGlobeRenderer {
       mat.dispose();
     }
     this.glowTexture?.dispose();
+    if (this.textures) {
+      disposeTextureBank(this.textures);
+    }
     this.glRenderer?.dispose();
     this.fallbackEl?.remove();
     this.fallbackEl = null;
