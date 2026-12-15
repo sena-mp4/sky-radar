@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "size": 512,
+  "filter": "linear-mipmap",
+  "textures": {
+    "asteroidSilicate": {
+      "map": "./textures/asteroid-silicate.png",
+      "normalMap": "./textures/asteroid-silicate-normal.png",
+      "roughnessMap": "./textures/asteroid-silicate-roughness.png"
+    },
+    "asteroidMetallic": {
+      "map": "./textures/asteroid-metallic.png",
+      "normalMap": "./textures/asteroid-metallic-normal.png",
+      "roughnessMap": "./textures/asteroid-metallic-roughness.png"
+    },
+    "asteroidCarbon": {
+      "map": "./textures/asteroid-carbon.png",
+      "normalMap": "./textures/asteroid-carbon-normal.png",
+      "roughnessMap": "./textures/asteroid-carbon-roughness.png"
+    },
+    "cockpitHull": {
+      "map": "./textures/cockpit-hull.png",
+      "normalMap": "./textures/cockpit-hull-normal.png",
+      "roughnessMap": "./textures/cockpit-hull-roughness.png"
+    },
+    "ceramicPanel": {
+      "map": "./textures/ceramic-panel.png",
+      "normalMap": "./textures/ceramic-panel-normal.png",
+      "roughnessMap": "./textures/ceramic-panel-roughness.png"
+    }
+  },
+  "overlays": {
+    "nebulaVeil": "./textures/nebula-veil.png"
+  }
+}

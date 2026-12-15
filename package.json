@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "test": "vitest run",
     "verify": "tsc --noEmit && vitest run && vite build",
-    "refresh-asteroids": "node scripts/fetch-asteroids.mjs"
+    "refresh-asteroids": "node scripts/fetch-asteroids.mjs",
+    "generate-textures": "node scripts/generate-textures.mjs"
   },
   "dependencies": {
     "astronomy-engine": "^2.1.19",

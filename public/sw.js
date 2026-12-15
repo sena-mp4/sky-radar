@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sky-radar-v2';
+const CACHE_NAME = 'sky-radar-v3';
 const STATIC_ASSETS = [
   './',
   './index.html',
@@ -8,6 +8,8 @@ const STATIC_ASSETS = [
   './data/constellations.json',
   './data/coastlines.json',
   './data/asteroids.json',
+  './textures/manifest.json',
+  './models/manifest.json',
 ];
 
 self.addEventListener('install', (event) => {
@@ -42,7 +44,10 @@ self.addEventListener('fetch', (event) => {
   }
 
   const isFreshData =
-    req.mode === 'navigate' || url.pathname.endsWith('/asteroids.json');
+    req.mode === 'navigate' ||
+    url.pathname.endsWith('/asteroids.json') ||
+    url.pathname.endsWith('/textures/manifest.json') ||
+    url.pathname.endsWith('/models/manifest.json');
 
   if (isFreshData) {
     event.respondWith(
