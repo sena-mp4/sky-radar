@@ -6,23 +6,24 @@ import {
   CanvasTexture,
   CircleGeometry,
   Color,
+  DirectionalLight,
   DoubleSide,
   Float32BufferAttribute,
   Group,
-  IcosahedronGeometry,
+  HemisphereLight,
   Line,
   LineBasicMaterial,
   LineSegments,
   Matrix4,
   Mesh,
   MeshBasicMaterial,
+  MeshStandardMaterial,
   OctahedronGeometry,
   PerspectiveCamera,
   Points,
   RingGeometry,
   Scene,
   ShaderMaterial,
-  SphereGeometry,
   Sprite,
   SpriteMaterial,
   Vector3,
@@ -67,6 +68,16 @@ import {
   disposeTextureBank,
   ProceduralTextureBank,
 } from './proceduralTextures';
+import { TexturePackManager } from './texturePack';
+import { CockpitAssembly, createNasaPunkCockpit } from './cockpitGeometry';
+import {
+  AsteroidMineralClass,
+  AsteroidVariantBank,
+  CelestialBodyMeshId,
+  CelestialMeshCatalog,
+  createAsteroidVariantBank,
+  createCelestialMeshCatalog,
+} from './celestialMeshes';
 
 export interface OrbitCameraState {
   latDeg: number;
@@ -95,6 +106,7 @@ export interface GlobeRenderState {
   showLabels: boolean;
   showGrid: boolean;
   showAsteroids: boolean;
+  showCockpit: boolean;
   selectedId: string | null;
   cameraMode: CameraMode;
   orbitCamera: OrbitCameraState;
@@ -181,26 +193,19 @@ const BODY_VISUAL_RADIUS: Record<string, number> = {
   Neptune: 2.4,
 };
 
-function createDeformedRockGeometry(radius: number, seed: number): BufferGeometry {
-  const geo = new IcosahedronGeometry(radius, 1);
-  const pos = geo.getAttribute('position') as Float32BufferAttribute;
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const y = pos.getY(i);
-    const z = pos.getZ(i);
-    // Deterministic hash per vertex coordinate so coincident vertices stay watertight
-    const kx = Math.round(x * 1000);
-    const ky = Math.round(y * 1000);
-    const kz = Math.round(z * 1000);
-    let h = (kx * 374761393 + ky * 668265263 + kz * 2147483647 + seed * 1597334677) | 0;
-    h = Math.imul(h ^ (h >>> 13), 1274126177);
-    const n = ((h ^ (h >>> 16)) >>> 0) / 4294967296;
-    const scale = 0.78 + n * 0.44;
-    pos.setXYZ(i, x * scale, y * scale * 0.86, z * scale);
+const ASTEROID_MINERALS: readonly AsteroidMineralClass[] = [
+  'silicate',
+  'metallic',
+  'carbon',
+];
+
+function pickAsteroidMineral(id: string): AsteroidMineralClass {
+  let hash = 0;
+  for (let i = 0; i < id.length; i++) {
+    hash = (hash * 31 + id.charCodeAt(i)) | 0;
   }
-  pos.needsUpdate = true;
-  geo.computeVertexNormals();
-  return geo;
+  const idx = ((hash % ASTEROID_MINERALS.length) + ASTEROID_MINERALS.length) % ASTEROID_MINERALS.length;
+  return ASTEROID_MINERALS[idx];
 }
 
 function createRadialGlowTexture(): CanvasTexture {
@@ -383,6 +388,12 @@ export class SkyGlobeRenderer {
   private camera!: PerspectiveCamera;
   private glowTexture!: CanvasTexture;
   private textures!: ProceduralTextureBank;
+  private texturePack!: TexturePackManager;
+  private celestialMeshes!: CelestialMeshCatalog;
+  private asteroidBank!: AsteroidVariantBank;
+  private cockpit!: CockpitAssembly;
+  private sunLight!: DirectionalLight;
+  private hemiLight!: HemisphereLight;
 
   private celestialGroup!: Group;
   private earthGroup!: Group;
@@ -416,9 +427,6 @@ export class SkyGlobeRenderer {
 
   private asteroidsOrbitGroup!: Group;
   private asteroidsSkyGroup!: Group;
-  private asteroidGeos: BufferGeometry[] = [];
-  private asteroidPhaMat!: MeshBasicMaterial;
-  private asteroidNormalMat!: MeshBasicMaterial;
   private asteroidPhaGlowMat!: SpriteMaterial;
   private asteroidNormalGlowMat!: SpriteMaterial;
   private asteroidTrailMat!: LineBasicMaterial;
@@ -433,6 +441,7 @@ export class SkyGlobeRenderer {
   private disposableMaterials: (
     | ShaderMaterial
     | MeshBasicMaterial
+    | MeshStandardMaterial
     | LineBasicMaterial
     | SpriteMaterial
   )[] = [];
@@ -518,6 +527,7 @@ export class SkyGlobeRenderer {
     T extends
       | ShaderMaterial
       | MeshBasicMaterial
+      | MeshStandardMaterial
       | LineBasicMaterial
       | SpriteMaterial,
   >(mat: T): T {
@@ -530,6 +540,34 @@ export class SkyGlobeRenderer {
     this.camera = new PerspectiveCamera(45, 1, 0.2, 1200);
     this.glowTexture = createRadialGlowTexture();
     this.textures = createProceduralTextureBank();
+    const maxAniso = this.glRenderer?.capabilities.getMaxAnisotropy() ?? 2;
+    this.texturePack = new TexturePackManager({
+      anisotropy: Math.min(4, maxAniso),
+      onTextureReady: () => this.requestRender(),
+    });
+    void this.texturePack.getManifest();
+    this.celestialMeshes = createCelestialMeshCatalog({
+      preset: 'balanced',
+      unitRadius: 1,
+      saturnRingInnerRatio: 1.45,
+      saturnRingOuterRatio: 2.35,
+    });
+
+    this.sunLight = new DirectionalLight(0xfff4df, 1.85);
+    this.sunLight.castShadow = false;
+    this.sunLight.position.set(120, 60, 100);
+    this.hemiLight = new HemisphereLight(0x8bb8e8, 0x1a2230, 0.58);
+    this.scene.add(this.sunLight, this.hemiLight);
+
+    this.cockpit = createNasaPunkCockpit({
+      detail: 'balanced',
+      scale: 1,
+      cockpitHullTextures: this.texturePack.loadPbrSet('cockpitHull'),
+      ceramicPanelTextures: this.texturePack.loadPbrSet('ceramicPanel'),
+    });
+    this.cockpit.setVisible(false);
+    this.camera.add(this.cockpit.group);
+    this.scene.add(this.camera);
 
     this.celestialGroup = new Group();
     this.earthGroup = new Group();
@@ -632,7 +670,7 @@ export class SkyGlobeRenderer {
           ? this.textures.supernovaRemnant
           : meta.style === 'galaxy'
             ? this.textures.galaxySpiral
-            : this.textures.nebulaCloud;
+            : this.texturePack.loadNebulaVeil();
       const mat = this.trackMaterial(
         new SpriteMaterial({
           map: tex,
@@ -687,7 +725,7 @@ export class SkyGlobeRenderer {
   }
 
   private buildEarthGroup(): void {
-    const earthGeo = this.trackGeometry(new SphereGeometry(EARTH_RADIUS, 48, 32));
+    const earthGeo = this.celestialMeshes.getBodyGeometry('Earth');
     this.earthMaterial = this.trackMaterial(
       new ShaderMaterial({
         uniforms: {
@@ -736,7 +774,9 @@ export class SkyGlobeRenderer {
         `,
       }),
     );
-    this.earthGroup.add(new Mesh(earthGeo, this.earthMaterial));
+    const earthMesh = new Mesh(earthGeo, this.earthMaterial);
+    earthMesh.scale.setScalar(EARTH_RADIUS);
+    this.earthGroup.add(earthMesh);
 
     const atmosHalo = new Sprite(
       this.trackMaterial(
@@ -838,7 +878,7 @@ export class SkyGlobeRenderer {
   }
 
   private buildSurfaceGroup(): void {
-    const domeGeo = this.trackGeometry(new SphereGeometry(480, 24, 16));
+    const domeGeo = this.celestialMeshes.getSkyDomeGeometry();
     this.skyDomeMaterial = this.trackMaterial(
       new ShaderMaterial({
         side: BackSide,
@@ -872,6 +912,7 @@ export class SkyGlobeRenderer {
       }),
     );
     const dome = new Mesh(domeGeo, this.skyDomeMaterial);
+    dome.scale.setScalar(480);
     dome.renderOrder = -10;
     this.surfaceGroup.add(dome);
 
@@ -924,8 +965,7 @@ export class SkyGlobeRenderer {
   }
 
   private buildSolarBodies(): void {
-    const sharedSphere = this.trackGeometry(new SphereGeometry(1, 24, 16));
-    const saturnRingGeo = this.trackGeometry(new RingGeometry(1.45, 2.35, 36));
+    const saturnRingGeo = this.celestialMeshes.getSaturnRingGeometry();
 
     const bodyIds = [
       'Sun',
@@ -961,13 +1001,27 @@ export class SkyGlobeRenderer {
             ? this.textures.moon
             : this.textures.planets[id];
 
-      const sphereMat = this.trackMaterial(
-        new MeshBasicMaterial({
-          color: tex ? '#ffffff' : color,
-          map: tex,
-        }),
-      );
-      const sphere = new Mesh(sharedSphere, sphereMat);
+      const bodyGeo = this.celestialMeshes.getBodyGeometry(id as CelestialBodyMeshId);
+      const sphereMat =
+        id === 'Sun'
+          ? this.trackMaterial(
+              new MeshBasicMaterial({
+                color: tex ? '#ffffff' : color,
+                map: tex,
+              }),
+            )
+          : this.trackMaterial(
+              new MeshStandardMaterial({
+                color: tex ? '#ffffff' : color,
+                map: tex,
+                roughness: 0.88,
+                metalness: 0.04,
+                flatShading: false,
+                emissive: new Color(color),
+                emissiveIntensity: 0.14,
+              }),
+            );
+      const sphere = new Mesh(bodyGeo, sphereMat);
       sphere.name = 'body-sphere';
       sphere.scale.setScalar(radius);
       group.add(sphere);
@@ -988,12 +1042,17 @@ export class SkyGlobeRenderer {
 
       if (id === 'Saturn') {
         const ringMat = this.trackMaterial(
-          new MeshBasicMaterial({
+          new MeshStandardMaterial({
             color: '#ffffff',
             map: this.textures.saturnRing,
             side: DoubleSide,
             transparent: true,
             opacity: 0.92,
+            roughness: 0.9,
+            metalness: 0.0,
+            emissive: new Color('#3a3326'),
+            emissiveIntensity: 0.35,
+            flatShading: false,
           }),
         );
         const ring = new Mesh(saturnRingGeo, ringMat);
@@ -1036,23 +1095,16 @@ export class SkyGlobeRenderer {
   }
 
   private buildAsteroidResources(): void {
-    this.asteroidGeos = [
-      this.trackGeometry(createDeformedRockGeometry(0.18, 11)),
-      this.trackGeometry(createDeformedRockGeometry(0.18, 29)),
-      this.trackGeometry(createDeformedRockGeometry(0.18, 47)),
-    ];
-    this.asteroidPhaMat = this.trackMaterial(
-      new MeshBasicMaterial({
-        color: 0xff8f62,
-        map: this.textures.asteroidRock,
-      }),
-    );
-    this.asteroidNormalMat = this.trackMaterial(
-      new MeshBasicMaterial({
-        color: 0xf2d184,
-        map: this.textures.asteroidRock,
-      }),
-    );
+    this.asteroidBank = createAsteroidVariantBank({
+      preset: 'balanced',
+      radius: 0.18,
+      variantCount: 5,
+      textures: {
+        silicate: this.texturePack.loadPbrSet('asteroidSilicate'),
+        metallic: this.texturePack.loadPbrSet('asteroidMetallic'),
+        carbon: this.texturePack.loadPbrSet('asteroidCarbon'),
+      },
+    });
     this.asteroidPhaGlowMat = this.trackMaterial(
       new SpriteMaterial({
         map: this.glowTexture,
@@ -1096,8 +1148,8 @@ export class SkyGlobeRenderer {
   ): void {
     while (pool.length < targetCount) {
       const group = new Group();
-      const geo = this.asteroidGeos[pool.length % this.asteroidGeos.length];
-      const mesh = new Mesh(geo, this.asteroidNormalMat);
+      const geo = this.asteroidBank.pickGeometry(pool.length);
+      const mesh = new Mesh(geo, this.asteroidBank.getMaterial('silicate', false));
       const glow = new Sprite(this.asteroidNormalGlowMat);
       glow.scale.setScalar(glowScale);
       group.add(mesh, glow);
@@ -1147,9 +1199,11 @@ export class SkyGlobeRenderer {
         const ast = list[i];
         entry.group.visible = true;
         entry.group.position.set(ast.orbitPos.x, ast.orbitPos.y, ast.orbitPos.z);
-        entry.mesh.material = ast.item.hazardous
-          ? this.asteroidPhaMat
-          : this.asteroidNormalMat;
+        entry.mesh.geometry = this.asteroidBank.pickGeometry(ast.item.id);
+        entry.mesh.material = this.asteroidBank.getMaterial(
+          pickAsteroidMineral(ast.item.id),
+          ast.item.hazardous,
+        );
         entry.glow.material = ast.item.hazardous
           ? this.asteroidPhaGlowMat
           : this.asteroidNormalGlowMat;
@@ -1240,9 +1294,11 @@ export class SkyGlobeRenderer {
         const skyVec = altAzToLocalVec3(ast.altitude, ast.azimuth, 355);
         entry.group.visible = true;
         entry.group.position.set(skyVec.x, skyVec.y, skyVec.z);
-        entry.mesh.material = ast.item.hazardous
-          ? this.asteroidPhaMat
-          : this.asteroidNormalMat;
+        entry.mesh.geometry = this.asteroidBank.pickGeometry(ast.item.id);
+        entry.mesh.material = this.asteroidBank.getMaterial(
+          pickAsteroidMineral(ast.item.id),
+          ast.item.hazardous,
+        );
         entry.glow.material = ast.item.hazardous
           ? this.asteroidPhaGlowMat
           : this.asteroidNormalGlowMat;
@@ -1586,7 +1642,12 @@ export class SkyGlobeRenderer {
         this.earthMaterial.uniforms.uSunDir.value
           .set(sunEcef.x, sunEcef.y, sunEcef.z)
           .normalize();
+        this.sunLight.position.set(sunEcef.x * 350, sunEcef.y * 350, sunEcef.z * 350);
       }
+      this.sunLight.intensity = 1.85;
+      this.hemiLight.intensity = 0.58;
+      this.cockpit.setVisible(state.showCockpit && state.flightCamera.freeFlight);
+      this.cockpit.setAccentIntensity(0.85);
 
       // Position observer city marker
       this.positionMarkerOnGlobe(
@@ -1731,6 +1792,14 @@ export class SkyGlobeRenderer {
       this.celestialGroup.quaternion.setFromRotationMatrix(this.tmpMat4);
 
       this.updateSkyDomeColors(sunAlt);
+      if (sun) {
+        const sunLocal = altAzToLocalVec3(Math.max(sun.altitude, -12), sun.azimuth, 350);
+        this.sunLight.position.set(sunLocal.x, sunLocal.y, sunLocal.z);
+      }
+      this.sunLight.intensity = sunAlt > 5 ? 1.85 : sunAlt > -6 ? 1.25 : 0.85;
+      this.hemiLight.intensity = sunAlt > 5 ? 0.65 : 0.48;
+      this.cockpit.setVisible(state.showCockpit);
+      this.cockpit.setAccentIntensity(sunAlt > 5 ? 0.55 : 0.9);
 
       const starAlphaScale = sunAlt > 5 ? 0.16 : sunAlt > -6 ? 0.55 : 1.0;
       const starSizeScale = Math.max(
@@ -2571,6 +2640,10 @@ export class SkyGlobeRenderer {
     for (const mat of this.disposableMaterials) {
       mat.dispose();
     }
+    this.cockpit?.dispose();
+    this.asteroidBank?.dispose();
+    this.celestialMeshes?.dispose();
+    this.texturePack?.dispose();
     this.glowTexture?.dispose();
     if (this.textures) {
       disposeTextureBank(this.textures);

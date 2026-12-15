@@ -249,6 +249,7 @@ const renderer = new SkyGlobeRenderer(
       showGrid: state.showGrid,
       showLabels: state.showLabels,
       showAsteroids: state.showAsteroids,
+      showCockpit: state.showCockpit,
       selectedId: state.selectedId,
       cameraMode: state.cameraMode,
       orbitCamera: state.orbitCamera,
@@ -384,6 +385,7 @@ const hud = new SkyHud(hudRoot, {
   },
   onToggleCockpit: () => {
     state.showCockpit = !state.showCockpit;
+    renderer.requestRender();
     syncHud();
   },
   onToggleFreeFlight: () => {
@@ -827,8 +829,9 @@ window.addEventListener('keydown', (e) => {
   } else if (key === 'x') {
     state.showSpaceFx = !state.showSpaceFx;
     syncHud();
-  } else if (key === 'h' && state.cameraMode === 'surface') {
+  } else if (key === 'h' && (state.cameraMode === 'surface' || state.flightCamera.freeFlight)) {
     state.showCockpit = !state.showCockpit;
+    renderer.requestRender();
     syncHud();
   } else if (key === 'l') {
     state.showLabels = !state.showLabels;
