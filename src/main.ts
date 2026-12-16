@@ -344,11 +344,14 @@ function scheduleFlightTick(): void {
   });
 }
 
+let pointerLockCooldownUntil = 0;
+
 function isFlightPointerLocked(): boolean {
   return document.pointerLockElement === canvas;
 }
 
 function requestFlightPointerLock(): void {
+  if (performance.now() < pointerLockCooldownUntil) return;
   if (state.cameraMode !== 'orbit' || !state.flightCamera.freeFlight) return;
   if (document.pointerLockElement === canvas) return;
   if (typeof canvas.requestPointerLock !== 'function') return;
@@ -363,7 +366,9 @@ function requestFlightPointerLock(): void {
 }
 
 function exitFlightPointerLock(): void {
-  if (document.pointerLockElement !== canvas) return;
+  canvas.classList.remove('pointer-locked');
+  pointerLockCooldownUntil = performance.now() + 1000;
+  if (!document.pointerLockElement) return;
   if (typeof document.exitPointerLock !== 'function') return;
   try {
     document.exitPointerLock();
@@ -667,10 +672,15 @@ document.addEventListener('pointerlockchange', () => {
   lastPinchDist = null;
   dragMoved = false;
   if (!locked) {
+    pointerLockCooldownUntil = performance.now() + 800;
     heldFlightKeys.clear();
     holdThrustDir = 0;
   }
   syncHud();
+});
+
+document.addEventListener('pointerlockerror', () => {
+  canvas.classList.remove('pointer-locked');
 });
 
 document.addEventListener('mousemove', (e) => {
@@ -699,15 +709,6 @@ canvas.addEventListener('pointerdown', (e) => {
     renderer.requestRender();
     syncHud();
     return;
-  }
-  if (
-    e.pointerType === 'mouse' &&
-    e.button === 0 &&
-    state.cameraMode === 'orbit' &&
-    state.flightCamera.freeFlight &&
-    state.activeDrawer === 'none'
-  ) {
-    requestFlightPointerLock();
   }
   activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (activePointers.size === 1) {
@@ -868,6 +869,25 @@ canvas.addEventListener(
   { passive: false },
 );
 
+window.addEventListener(
+  'keydown',
+  (e) => {
+    if (e.key === 'Escape' || e.code === 'Escape') {
+      if (
+        isFlightPointerLocked() ||
+        document.pointerLockElement !== null ||
+        canvas.classList.contains('pointer-locked')
+      ) {
+        exitFlightPointerLock();
+        heldFlightKeys.clear();
+        holdThrustDir = 0;
+        syncHud();
+      }
+    }
+  },
+  { capture: true },
+);
+
 window.addEventListener('keydown', (e) => {
   const tag = (e.target as HTMLElement | null)?.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA') return;
@@ -881,7 +901,9 @@ window.addEventListener('keydown', (e) => {
       e.preventDefault();
       const wasFreeFlight = state.flightCamera.freeFlight;
       ensureFreeFlightEnabled();
-      requestFlightPointerLock();
+      if (!e.repeat) {
+        requestFlightPointerLock();
+      }
       heldFlightKeys.add(e.code);
       scheduleFlightTick();
       if (!wasFreeFlight) {
