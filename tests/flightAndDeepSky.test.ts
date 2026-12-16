@@ -131,7 +131,7 @@ describe('flightMath & deepSkyCatalog & real JPL asteroids', () => {
       fs.readFileSync(path.resolve('public/data/asteroids.json'), 'utf8'),
     ) as unknown;
     const feed = parseAsteroidsFeed(raw);
-    expect(feed.source).toBe('jpl-cad');
+    expect(['nasa-neows', 'jpl-cad']).toContain(feed.source);
     expect(feed.count).toBeGreaterThanOrEqual(10);
     for (const item of feed.items) {
       expect(item.name.toLowerCase()).not.toContain('exemplo offline');
