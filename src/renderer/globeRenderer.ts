@@ -453,6 +453,7 @@ export class SkyGlobeRenderer {
   private constellationLabels: ConstellationLabelEntry[] = [];
 
   private readonly tmpVec = new Vector3();
+  private readonly tmpNormal = new Vector3();
   private readonly tmpMat4 = new Matrix4();
   private readonly tmpZenithColor = new Color();
   private readonly tmpHorizonColor = new Color();
@@ -464,6 +465,13 @@ export class SkyGlobeRenderer {
     this.showWebglFallback(
       'O contexto WebGL foi interrompido pelo sistema. Recarregue a página para reativar o globo 3D.',
     );
+  };
+
+  private onContextRestoredBound = (): void => {
+    this.webglLost = false;
+    this.fallbackEl?.remove();
+    this.fallbackEl = null;
+    this.resize();
   };
 
   constructor(
@@ -492,6 +500,7 @@ export class SkyGlobeRenderer {
       this.glRenderer.shadowMap.enabled = false;
       this.glRenderer.setClearColor(0x07090d, 1);
       this.canvas.addEventListener('webglcontextlost', this.onContextLostBound);
+      this.canvas.addEventListener('webglcontextrestored', this.onContextRestoredBound);
       this.initScene();
     } catch {
       this.glRenderer = null;
@@ -1318,10 +1327,10 @@ export class SkyGlobeRenderer {
   ): void {
     const pos = latLonToGlobeVec3(latDeg, lonDeg, radius);
     group.position.set(pos.x, pos.y, pos.z);
-    const normal = new Vector3(pos.x, pos.y, pos.z).normalize();
+    this.tmpNormal.set(pos.x, pos.y, pos.z).normalize();
     const ring = group.getObjectByName('surface-ring');
     if (ring) {
-      ring.quaternion.setFromUnitVectors(Z_AXIS, normal);
+      ring.quaternion.setFromUnitVectors(Z_AXIS, this.tmpNormal);
     }
   }
 
@@ -1669,10 +1678,10 @@ export class SkyGlobeRenderer {
           tel.longitude,
           EARTH_RADIUS + 0.04,
         );
-        const normal = new Vector3(pos.x, pos.y, pos.z).normalize();
+        this.tmpNormal.set(pos.x, pos.y, pos.z).normalize();
 
         this.issOrbitGroup.position.set(pos.x, pos.y, pos.z);
-        this.issOrbitGroup.quaternion.setFromUnitVectors(Y_AXIS, normal);
+        this.issOrbitGroup.quaternion.setFromUnitVectors(Y_AXIS, this.tmpNormal);
         this.issOrbitGroup.visible = true;
 
         const nadirAttr = this.issNadirLine.geometry.getAttribute(
@@ -1684,7 +1693,7 @@ export class SkyGlobeRenderer {
         this.issNadirLine.visible = true;
 
         this.issFootprintRing.position.set(surfPos.x, surfPos.y, surfPos.z);
-        this.issFootprintRing.quaternion.setFromUnitVectors(Z_AXIS, normal);
+        this.issFootprintRing.quaternion.setFromUnitVectors(Z_AXIS, this.tmpNormal);
         this.issFootprintRing.visible = true;
 
         issOrbitPos = new Vector3(pos.x, pos.y, pos.z);
@@ -1760,7 +1769,7 @@ export class SkyGlobeRenderer {
       }
 
       this.glRenderer.render(this.scene, this.camera);
-      this.renderOverlayOrbit(state, bodies, bodyPositions, issOrbitPos, sunAlt);
+      this.renderOverlayOrbit(state, bodies, bodyPositions, issOrbitPos, skyCtx, sunAlt);
     } else {
       // Surface mode: observer at (0, 0, 0) looking out into open sky
       this.earthGroup.visible = false;
@@ -1887,6 +1896,7 @@ export class SkyGlobeRenderer {
     bodies: SolarSystemBodyInfo[],
     bodyPositions: Map<string, Vector3>,
     issOrbitPos: Vector3 | null,
+    skyCtxOrbit: ReturnType<typeof computeSkyContext>,
     sunAlt: number,
   ): void {
     const ctx = this.overlayCtx;
@@ -2087,7 +2097,6 @@ export class SkyGlobeRenderer {
 
     // 2.8 Deep-sky Supernova Remnants, Nebulae & Galaxies
     const rotQuatDs = this.celestialGroup.quaternion;
-    const skyCtxOrbit = computeSkyContext(state.date, state.location);
     for (const ds of this.deepSkyEntries) {
       const worldPos = this.tmpVec
         .copy(ds.eqDir)
@@ -2622,6 +2631,7 @@ export class SkyGlobeRenderer {
 
   public dispose(): void {
     this.canvas.removeEventListener('webglcontextlost', this.onContextLostBound);
+    this.canvas.removeEventListener('webglcontextrestored', this.onContextRestoredBound);
     if (this.starPoints) {
       this.starPoints.geometry.dispose();
     }

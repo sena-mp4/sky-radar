@@ -21,6 +21,7 @@ export interface HudCallbacks {
   onToggleAsteroidsLayer: () => void;
   onToggleSpaceFx: () => void;
   onToggleCockpit: () => void;
+  onToggleTheme: () => void;
   onToggleFreeFlight: () => void;
   onThrustHold: (forwardDir: number) => void;
   onApproachTarget: (target: HitTarget) => void;
@@ -56,6 +57,7 @@ export interface HudState {
   showAsteroids: boolean;
   showSpaceFx: boolean;
   showCockpit: boolean;
+  theme: 'dark' | 'light';
   selectedTarget: HitTarget | null;
   activeDrawer: ActiveDrawer;
   issFeed: IssFeedState;
@@ -76,6 +78,7 @@ const ICONS = {
   asteroid: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" aria-hidden="true"><path d="M14.5 4.5 19 9l-2 7-7 3.5-5-4.5 2-7.5 7.5-3Z"/><circle cx="10.5" cy="10.5" r="1.2"/><circle cx="14.2" cy="14" r="0.9"/></svg>`,
   fx: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" aria-hidden="true"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5L18 18M18 6l-2.5 2.5M8.5 15.5L6 18"/><circle cx="12" cy="12" r="2"/></svg>`,
   cockpit: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" aria-hidden="true"><path d="M3 18L7 5h10l4 13H3Z"/><path d="M9 5l-2 13M15 5l2 13"/></svg>`,
+  theme: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/></svg>`,
   center: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" aria-hidden="true"><path d="M8 4H4v4M16 4h4v4M8 20H4v-4M16 20h4v-4"/><circle cx="12" cy="12" r="2.5"/></svg>`,
   close: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>`,
   refresh: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.6-4.4L4 8m0-4v4h4"/><path d="M4 13a8 8 0 0 0 14.6 4.4L20 16m0 4v-4h-4"/></svg>`,
@@ -182,6 +185,8 @@ export class SkyHud {
   private elIssDot!: HTMLElement;
   private elFxBtn!: HTMLButtonElement;
   private elCockpitBtn!: HTMLButtonElement;
+  private elThemeBtn!: HTMLButtonElement;
+  private elThemeLabel!: HTMLElement;
 
   private elLocationDrawer!: HTMLElement;
   private elGeoStatus!: HTMLElement;
@@ -248,17 +253,17 @@ export class SkyHud {
 
       <div class="surface-cockpit-hud hidden" id="surface-cockpit-hud" aria-hidden="true">
         <svg class="canopy-top-svg" viewBox="0 0 1440 160" preserveAspectRatio="none" aria-hidden="true">
-          <polygon points="0,0 290,0 135,140 0,140" fill="rgba(14, 17, 21, 0.88)" stroke="#3C4756" stroke-width="1.5"/>
-          <line x1="275" y1="0" x2="122" y2="140" stroke="#1FC8D4" stroke-opacity="0.35" stroke-width="1"/>
-          <polygon points="1440,0 1150,0 1305,140 1440,140" fill="rgba(14, 17, 21, 0.88)" stroke="#3C4756" stroke-width="1.5"/>
-          <line x1="1165" y1="0" x2="1318" y2="140" stroke="#1FC8D4" stroke-opacity="0.35" stroke-width="1"/>
+          <polygon class="canopy-plate" points="0,0 290,0 135,140 0,140" stroke-width="1.5"/>
+          <line class="canopy-accent-cyan" x1="275" y1="0" x2="122" y2="140" stroke-width="1"/>
+          <polygon class="canopy-plate" points="1440,0 1150,0 1305,140 1440,140" stroke-width="1.5"/>
+          <line class="canopy-accent-cyan" x1="1165" y1="0" x2="1318" y2="140" stroke-width="1"/>
         </svg>
 
         <svg class="canopy-bottom-svg" viewBox="0 0 1440 150" preserveAspectRatio="none" aria-hidden="true">
-          <polygon points="0,150 0,38 220,104 385,150" fill="rgba(14, 17, 21, 0.90)" stroke="#3C4756" stroke-width="1.5"/>
-          <line x1="14" y1="54" x2="215" y2="112" stroke="#E85A24" stroke-opacity="0.55" stroke-width="1.5"/>
-          <polygon points="1440,150 1440,38 1220,104 1055,150" fill="rgba(14, 17, 21, 0.90)" stroke="#3C4756" stroke-width="1.5"/>
-          <line x1="1426" y1="54" x2="1225" y2="112" stroke="#1FC8D4" stroke-opacity="0.55" stroke-width="1.5"/>
+          <polygon class="canopy-plate" points="0,150 0,38 220,104 385,150" stroke-width="1.5"/>
+          <line class="canopy-accent-orange" x1="14" y1="54" x2="215" y2="112" stroke-width="1.5"/>
+          <polygon class="canopy-plate" points="1440,150 1440,38 1220,104 1055,150" stroke-width="1.5"/>
+          <line class="canopy-accent-cyan" x1="1426" y1="54" x2="1225" y2="112" stroke-width="1.5"/>
         </svg>
 
         <div class="cockpit-gauge left">
@@ -370,6 +375,10 @@ export class SkyHud {
             <button type="button" class="tac-btn hidden" id="btn-cockpit" aria-label="Alternar cabine da nave" title="Cabine da nave (H)">
               <span class="btn-icon">${ICONS.cockpit}</span>
               <span class="btn-label">CABINE</span>
+            </button>
+            <button type="button" class="tac-btn" id="btn-theme" aria-label="Alternar tema claro e escuro" title="Alternar tema Claro/Escuro (T)">
+              <span class="btn-icon">${ICONS.theme}</span>
+              <span class="btn-label" id="theme-label">CLARO</span>
             </button>
             <button type="button" class="tac-btn icon-only" id="btn-reset-view" aria-label="Centralizar visualização" title="Centralizar / Órbita padrão (R)">
               <span class="btn-icon">${ICONS.center}</span>
@@ -529,6 +538,8 @@ export class SkyHud {
     this.elIssDot = this.root.querySelector('#iss-dot')!;
     this.elFxBtn = this.root.querySelector('#btn-fx')!;
     this.elCockpitBtn = this.root.querySelector('#btn-cockpit')!;
+    this.elThemeBtn = this.root.querySelector('#btn-theme')!;
+    this.elThemeLabel = this.root.querySelector('#theme-label')!;
 
     this.elLocationDrawer = this.root.querySelector('#drawer-location')!;
     this.elGeoStatus = this.root.querySelector('#geo-status')!;
@@ -555,6 +566,7 @@ export class SkyHud {
     this.elLabelsBtn.addEventListener('click', () => this.callbacks.onToggleLabels());
     this.elFxBtn.addEventListener('click', () => this.callbacks.onToggleSpaceFx());
     this.elCockpitBtn.addEventListener('click', () => this.callbacks.onToggleCockpit());
+    this.elThemeBtn.addEventListener('click', () => this.callbacks.onToggleTheme());
     this.elFlightToggleBtn.addEventListener('click', () => this.callbacks.onToggleFreeFlight());
 
     const bindThrustHold = (btn: HTMLButtonElement, dir: number): void => {
@@ -773,9 +785,14 @@ export class SkyHud {
     this.elFxBtn.classList.toggle('active', state.showSpaceFx);
     this.elFxBtn.setAttribute('aria-pressed', String(state.showSpaceFx));
 
-    this.elCockpitBtn.classList.toggle('hidden', isOrbit);
+    this.elCockpitBtn.classList.toggle('hidden', isOrbit && !isFreeFlight);
     this.elCockpitBtn.classList.toggle('active', state.showCockpit);
     this.elCockpitBtn.setAttribute('aria-pressed', String(state.showCockpit));
+
+    const isLight = state.theme === 'light';
+    this.elThemeBtn.classList.toggle('active', isLight);
+    this.elThemeBtn.setAttribute('aria-pressed', String(isLight));
+    this.elThemeLabel.textContent = isLight ? 'ESCURO' : 'CLARO';
 
     this.elLocationBtn.classList.toggle('active', state.activeDrawer === 'location');
     this.elIssBtn.classList.toggle('active', state.activeDrawer === 'iss');

@@ -1,13 +1,13 @@
 {
-  "name": "Sky Radar — Planetário em Tempo Real",
+  "name": "Sky Radar — Planetário 3D & Telemetria",
   "short_name": "Sky Radar",
-  "description": "Planetário 2D interativo, rastreamento ao vivo da ISS e asteroides próximos da Terra.",
+  "description": "Planetário 3D NASA-Punk com globo tático interativo, rastreamento ao vivo da ISS e asteroides próximos da Terra.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#040712",
-  "theme_color": "#040712",
+  "background_color": "#0E1115",
+  "theme_color": "#0E1115",
   "lang": "pt-BR",
   "icons": [
     {

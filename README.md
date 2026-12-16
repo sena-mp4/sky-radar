@@ -1,12 +1,13 @@
 # Sky Radar
 
-Planetário 2D interativo em tempo real no navegador, 100% estático (otimizado para PCs modestos, pronto para GitHub Pages, PWA instalável e empacotamento mobile).
+Planetário e explorador espacial 3D/2.5D leve em tempo real no navegador, 100% estático (otimizado para PCs modestos, pronto para GitHub Pages, PWA instalável e empacotamento mobile).
 
-## Recursos Completos (Fases 1, 2 e 3)
-- **Planetário 2D:** Projeção estereográfica zenital (Norte no topo, Leste à esquerda, Oeste à direita), 5.044 estrelas (`stars.json` 133,6 KB), 89 constelações, Sol, Lua com fase real e planetas de Mercúrio a Netuno via `astronomy-engine`.
-- **Rastreamento da ISS ao vivo:** Consulta educada (`>= 15s`, pausa automática em aba inativa) à API `wheretheiss.at`, com ângulos topocêntricos WGS-84 (elevação, azimute, distância real e indicador no radar).
-- **Asteroides Próximos (NASA NeoWs):** Painel dedicado lendo `public/data/asteroids.json` (atualizado diariamente pelo GitHub Actions, com fallback offline amigável e sem expor `NASA_API_KEY` no front-end).
-- **Interface & Mobile-Ready:** Barra flutuante minimalista, gavetas sob demanda, suporte multi-touch (arrastar e pinça para zoom), atalhos de teclado (`C`, `L`, `R`, `Esc`), `manifest.webmanifest` e Service Worker para uso como PWA ou empacotamento nativo via Capacitor.
+## Recursos Principais
+- **Planetário 3D Leve (Three.js):** Modos **Órbita** (globo terrestre 3D com terminador solar, contornos continentais, asteroides e sistema solar), **Voo Livre** (`WASD` + `Q/E` + `Shift` + Pointer Lock) e **Superfície** (campo aberto 360° com orientação astronômica real: `+Y` zênite, `−Z` Norte, `+X` Leste, `+Z` Sul, `−X` Oeste).
+- **Catálogo Astronômico:** Mais de 5.000 estrelas (`stars.json` < 200 KB), 89 constelações, objetos de céu profundo (`deepSkyCatalog.ts`), Sol, Lua com fase real e planetas de Mercúrio a Netuno via `astronomy-engine`.
+- **Rastreamento da ISS ao vivo:** Consulta educada (`>= 15s`, pausa automática em aba inativa) à API `wheretheiss.at`, com ângulos topocêntricos WGS-84 (elevação, azimute, distância real e marcador orbital/horizonte).
+- **Asteroides Próximos (NASA/JPL CNEOS):** Painel dedicado lendo `public/data/asteroids.json` (atualizado diariamente pelo GitHub Actions, com propagação cinemática em tempo real, fallback offline amigável e sem expor `NASA_API_KEY` no front-end).
+- **HUD NASA-Punk & Performance:** Tema **Escuro** e **Claro** (sem `backdrop-filter` e sem `ctx.shadowBlur`), renderização sob demanda (*dirty flag*), `devicePixelRatio` limitado a `1.5`, suporte multi-touch, atalhos de teclado (`V`, `R`, `C`, `G`, `L`, `N`, `X`, `H`, `F`, `T`, `Esc`), `manifest.webmanifest` e Service Worker com caminhos relativos (`./`).
 
 ## Arquitetura
 ```text
@@ -15,22 +16,24 @@ sky-radar/
 │   ├── deploy.yml              # Build, testes e deploy no GitHub Pages
 │   └── update-asteroids.yml    # Job diário com secrets.NASA_API_KEY
 ├── public/
-│   ├── data/                   # stars.json, constellations.json, asteroids.json
+│   ├── data/                   # stars.json, constellations.json, coastlines.json, asteroids.json
 │   ├── icons/icon.svg
+│   ├── textures/               # Texturas PBR <= 512px e manifest.json
 │   ├── manifest.webmanifest
 │   └── sw.js
 ├── scripts/
-│   └── fetch-asteroids.mjs     # Script de atualização diária do GitHub Actions
+│   ├── fetch-asteroids.mjs     # Script de atualização diária do GitHub Actions
+│   └── generate-textures.mjs   # Gerador de texturas locais <= 512px
 ├── src/
-│   ├── astronomy/              # skyMath.ts, satelliteMath.ts, projection.ts (puro)
+│   ├── astronomy/              # Lógica pura: skyMath, globeMath, flightMath, asteroidMath, satelliteMath, projection, deepSkyCatalog
 │   ├── config/constants.ts
 │   ├── platform/device.ts      # Adapter isolado de sensores/PWA/mobile
-│   ├── renderer/canvasRenderer.ts
+│   ├── renderer/               # Camada Three.js: globeRenderer, celestialMeshes, cockpitGeometry, proceduralTextures, texturePack
 │   ├── services/spaceFeeds.ts
 │   ├── ui/hud.ts
 │   ├── style.css
 │   └── main.ts
-└── tests/                      # Testes unitários, segurança e estresse
+└── tests/                      # Testes unitários, integração, segurança e estresse
 ```
 
 ## Segurança e Privacidade (Compliance-by-Design)

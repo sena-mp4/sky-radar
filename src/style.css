@@ -14,10 +14,38 @@
   --signal-amber: #e8b024;
   --signal-orange: #e85a24;
   --signal-green: #2ecc8f;
+  --btn-primary-text: #07090d;
+  --canopy-fill: rgba(14, 17, 21, 0.90);
+  --canopy-stroke: #3c4756;
+  --gauge-bg: rgba(14, 17, 21, 0.88);
+  --reticle-bg: rgba(14, 17, 21, 0.94);
   --font-display: 'Chakra Petch', 'Segoe UI', system-ui, -apple-system, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --target-size: 32px;
   color-scheme: dark;
+}
+
+:root[data-theme='light'] {
+  --surface-base: #eef1f5;
+  --surface-panel: rgba(244, 246, 249, 0.96);
+  --surface-module: #e3e8ef;
+  --surface-hover: #d5dde8;
+  --border-subtle: #c2cbd6;
+  --border-strong: #7b8794;
+  --border-active: #c94112;
+  --text-primary: #12171f;
+  --text-secondary: #394452;
+  --text-muted: #556272;
+  --signal-cyan: #0b7a86;
+  --signal-amber: #a36a00;
+  --signal-orange: #c94112;
+  --signal-green: #127c53;
+  --btn-primary-text: #ffffff;
+  --canopy-fill: rgba(238, 241, 245, 0.92);
+  --canopy-stroke: #7b8794;
+  --gauge-bg: rgba(244, 246, 249, 0.94);
+  --reticle-bg: rgba(244, 246, 249, 0.96);
+  color-scheme: light;
 }
 
 @media (pointer: coarse) {
@@ -121,9 +149,17 @@ body {
 }
 
 .hud-top,
-.hud-bottom,
 .drawer-panel,
 .info-card {
+  pointer-events: auto;
+}
+
+.hud-bottom {
+  pointer-events: none;
+}
+
+.time-dock,
+.credits-line {
   pointer-events: auto;
 }
 
@@ -346,6 +382,8 @@ body {
 
 .flight-controls-bar {
   pointer-events: auto;
+  position: fixed;
+  z-index: 22;
 }
 
 .cockpit-mini-btn {
@@ -370,7 +408,7 @@ body {
 .cockpit-mini-btn.active {
   background: var(--signal-orange);
   border-color: var(--signal-orange);
-  color: var(--bg-void);
+  color: var(--btn-primary-text);
 }
 
 .corner-tag,
@@ -462,6 +500,21 @@ body {
   height: 140px;
 }
 
+.canopy-plate {
+  fill: var(--canopy-fill);
+  stroke: var(--canopy-stroke);
+}
+
+.canopy-accent-cyan {
+  stroke: var(--signal-cyan);
+  stroke-opacity: 0.45;
+}
+
+.canopy-accent-orange {
+  stroke: var(--signal-orange);
+  stroke-opacity: 0.55;
+}
+
 .cockpit-gauge {
   position: fixed;
   top: 50%;
@@ -471,7 +524,7 @@ body {
   align-items: center;
   gap: 6px;
   padding: 8px 6px;
-  background: rgba(14, 17, 21, 0.88);
+  background: var(--gauge-bg);
   border: 1px solid var(--border-strong);
 }
 
@@ -613,7 +666,7 @@ body {
   flex-direction: column;
   gap: 1px;
   padding: 4px 8px;
-  background: rgba(14, 17, 21, 0.94);
+  background: var(--reticle-bg);
   border: 1px solid var(--border-strong);
   border-left: 2px solid currentColor;
   white-space: nowrap;
@@ -690,6 +743,7 @@ body {
   display: flex;
   align-items: center;
   gap: 6px;
+  white-space: nowrap;
 }
 
 .brand-mark {
@@ -1112,7 +1166,7 @@ body {
 .action-btn.primary {
   background: var(--signal-orange);
   border-color: var(--signal-orange);
-  color: var(--bg-void);
+  color: var(--btn-primary-text);
 }
 
 .action-btn:hover:not(:disabled) {
@@ -1123,7 +1177,7 @@ body {
 .action-btn.primary:hover:not(:disabled) {
   background: #f26c3a;
   border-color: #f26c3a;
-  color: var(--bg-void);
+  color: var(--btn-primary-text);
 }
 
 .action-btn:disabled {
@@ -1620,15 +1674,28 @@ body {
 
 .credits-line {
   max-width: min(820px, 100%);
+  padding: 2px 8px;
+  background: var(--surface-panel);
+  border: 1px solid var(--border-subtle);
   font-family: var(--font-mono);
   font-size: 9.5px;
-  color: var(--text-muted);
+  color: var(--text-secondary);
   text-align: center;
   line-height: 1.3;
 }
 
 .hidden {
   display: none !important;
+}
+
+@media (max-width: 1360px) {
+  .drawer-panel {
+    top: calc(max(10px, env(safe-area-inset-top, 10px)) + 92px);
+  }
+
+  .cockpit-corner.bl {
+    max-width: calc(50vw - 300px);
+  }
 }
 
 @media (max-width: 1260px) {

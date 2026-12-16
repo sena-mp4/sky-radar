@@ -78,6 +78,7 @@ interface AppState {
   showCockpit: boolean;
   selectedId: string | null;
   activeDrawer: ActiveDrawer;
+  theme: 'dark' | 'light';
   targets: HitTarget[];
   asteroidPositions: AsteroidRealtimePosition[];
 }
@@ -133,9 +134,18 @@ const state: AppState = {
   showCockpit: true,
   selectedId: null,
   activeDrawer: 'none',
+  theme: 'dark',
   targets: [],
   asteroidPositions: [],
 };
+
+function applyTheme(theme: 'dark' | 'light'): void {
+  document.documentElement.dataset.theme = theme;
+  const metaTheme = document.querySelector('meta[name="theme-color"]');
+  if (metaTheme) {
+    metaTheme.setAttribute('content', theme === 'dark' ? '#0E1115' : '#EEF1F5');
+  }
+}
 
 function getEffectiveDate(): Date {
   const base = state.isLive ? Date.now() : state.baseDateMs;
@@ -161,8 +171,7 @@ function getIssRenderSample(): IssRenderSample | null {
 }
 
 function resetActiveCamera(): void {
-  heldFlightKeys.clear();
-  holdThrustDir = 0;
+  stopFlightLoop();
   exitFlightPointerLock();
   if (state.cameraMode === 'orbit') {
     state.orbitCamera.latDeg = clamp(state.location.lat, -82, 82);
@@ -183,8 +192,7 @@ function resetActiveCamera(): void {
 
 function setCameraMode(mode: CameraMode): void {
   if (state.cameraMode === mode) return;
-  heldFlightKeys.clear();
-  holdThrustDir = 0;
+  stopFlightLoop();
   state.cameraMode = mode;
   state.selectedId = null;
   if (mode === 'surface') {
@@ -279,6 +287,16 @@ const heldFlightKeys = new Set<string>();
 let holdThrustDir = 0;
 let flightRafId: number | null = null;
 let lastFlightTickMs = 0;
+
+function stopFlightLoop(): void {
+  if (flightRafId !== null) {
+    cancelAnimationFrame(flightRafId);
+    flightRafId = null;
+  }
+  heldFlightKeys.clear();
+  holdThrustDir = 0;
+  state.flightCamera.vel = { x: 0, y: 0, z: 0 };
+}
 
 const FLIGHT_KEY_CODES = new Set([
   'KeyW',
@@ -423,13 +441,16 @@ const hud = new SkyHud(hudRoot, {
     renderer.requestRender();
     syncHud();
   },
+  onToggleTheme: () => {
+    state.theme = state.theme === 'dark' ? 'light' : 'dark';
+    applyTheme(state.theme);
+    syncHud();
+  },
   onToggleFreeFlight: () => {
     if (state.cameraMode !== 'orbit') return;
     if (state.flightCamera.freeFlight) {
+      stopFlightLoop();
       state.flightCamera.freeFlight = false;
-      state.flightCamera.vel = { x: 0, y: 0, z: 0 };
-      heldFlightKeys.clear();
-      holdThrustDir = 0;
       exitFlightPointerLock();
     } else {
       ensureFreeFlightEnabled();
@@ -497,8 +518,7 @@ const hud = new SkyHud(hudRoot, {
   },
   onInspectFromSurface: (target) => {
     if (target.altitude < 0) return;
-    heldFlightKeys.clear();
-    holdThrustDir = 0;
+    stopFlightLoop();
     state.flightCamera.freeFlight = false;
     exitFlightPointerLock();
     state.cameraMode = 'surface';
@@ -510,6 +530,7 @@ const hud = new SkyHud(hudRoot, {
     syncHud();
   },
   onSlewOrbitToTarget: (target) => {
+    stopFlightLoop();
     state.flightCamera.freeFlight = false;
     exitFlightPointerLock();
     if (target.subLatDeg !== undefined && target.subLonDeg !== undefined) {
@@ -557,6 +578,16 @@ const hud = new SkyHud(hudRoot, {
     state.geoStatus = null;
     state.orbitCamera.latDeg = clamp(loc.lat, -82, 82);
     state.orbitCamera.lonDeg = normalizeLongitudeDeg(loc.lon);
+    if (state.cameraMode === 'orbit' && state.flightCamera.freeFlight) {
+      stopFlightLoop();
+      exitFlightPointerLock();
+      state.flightCamera = createFlightStateFromOrbit(
+        state.orbitCamera.latDeg,
+        state.orbitCamera.lonDeg,
+        state.orbitCamera.distance,
+      );
+      state.flightCamera.freeFlight = false;
+    }
     renderer.requestRender();
     syncHud();
   },
@@ -612,6 +643,7 @@ function syncHud(): void {
     showAsteroids: state.showAsteroids,
     showSpaceFx: state.showSpaceFx,
     showCockpit: state.showCockpit,
+    theme: state.theme,
     selectedTarget,
     activeDrawer: state.activeDrawer,
     issFeed: state.issFeed,
@@ -640,6 +672,16 @@ async function handleLocalGeolocation(): Promise<void> {
   }
   state.orbitCamera.latDeg = clamp(state.location.lat, -82, 82);
   state.orbitCamera.lonDeg = normalizeLongitudeDeg(state.location.lon);
+  if (state.cameraMode === 'orbit' && state.flightCamera.freeFlight) {
+    stopFlightLoop();
+    exitFlightPointerLock();
+    state.flightCamera = createFlightStateFromOrbit(
+      state.orbitCamera.latDeg,
+      state.orbitCamera.lonDeg,
+      state.orbitCamera.distance,
+    );
+    state.flightCamera.freeFlight = false;
+  }
   renderer.requestRender();
   syncHud();
 }
@@ -673,8 +715,7 @@ document.addEventListener('pointerlockchange', () => {
   dragMoved = false;
   if (!locked) {
     pointerLockCooldownUntil = performance.now() + 800;
-    heldFlightKeys.clear();
-    holdThrustDir = 0;
+    stopFlightLoop();
   }
   syncHud();
 });
@@ -879,8 +920,7 @@ window.addEventListener(
         canvas.classList.contains('pointer-locked')
       ) {
         exitFlightPointerLock();
-        heldFlightKeys.clear();
-        holdThrustDir = 0;
+        stopFlightLoop();
         syncHud();
       }
     }
@@ -890,9 +930,10 @@ window.addEventListener(
 
 window.addEventListener('keydown', (e) => {
   const tag = (e.target as HTMLElement | null)?.tagName;
-  if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 
-  if (state.cameraMode === 'orbit') {
+  const isButtonSpace = tag === 'BUTTON' && e.code === 'Space';
+  if (state.cameraMode === 'orbit' && state.activeDrawer === 'none' && !isButtonSpace) {
     if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
       heldFlightKeys.add(e.code);
       return;
@@ -953,6 +994,10 @@ window.addEventListener('keydown', (e) => {
     state.showLabels = !state.showLabels;
     renderer.requestRender();
     syncHud();
+  } else if (key === 't') {
+    state.theme = state.theme === 'dark' ? 'light' : 'dark';
+    applyTheme(state.theme);
+    syncHud();
   } else if (key === 'f' && state.cameraMode === 'orbit' && state.selectedId) {
     const selectedTarget = state.targets.find((t) => t.id === state.selectedId);
     if (selectedTarget) {
@@ -966,8 +1011,19 @@ window.addEventListener('keyup', (e) => {
 });
 
 window.addEventListener('blur', () => {
-  heldFlightKeys.clear();
-  holdThrustDir = 0;
+  stopFlightLoop();
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    stopFlightLoop();
+    exitFlightPointerLock();
+  }
+});
+
+window.addEventListener('pagehide', () => {
+  issPoller.stop();
+  stopFlightLoop();
 });
 
 window.addEventListener('resize', () => {
@@ -1101,6 +1157,7 @@ async function loadStaticData(): Promise<void> {
 }
 
 function init(): void {
+  applyTheme(state.theme);
   renderer.resize();
   syncHud();
 
@@ -1109,13 +1166,13 @@ function init(): void {
   registerAppServiceWorker();
 
   window.setInterval(() => {
-    if (state.isLive) {
+    if (state.isLive && !document.hidden) {
       hud.updateClockOnly(getEffectiveDate(), state.isLive);
     }
   }, 1000);
 
   window.setInterval(() => {
-    if (state.isLive) {
+    if (state.isLive && !document.hidden) {
       renderer.requestRender();
     }
   }, REALTIME_REFRESH_MS);
