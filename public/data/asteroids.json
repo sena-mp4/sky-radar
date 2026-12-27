@@ -1,8 +1,21 @@
 {
-  "updatedAt": "2026-12-26T13:04:58.618Z",
+  "updatedAt": "2026-12-27T13:18:58.333Z",
   "source": "nasa-neows",
-  "count": 20,
+  "count": 18,
   "items": [
+    {
+      "id": "2005693",
+      "name": "5693 (1993 EA)",
+      "closeApproachDate": "2026-12-30",
+      "closeApproachFull": "2026-Dec-30 10:21",
+      "missDistanceKm": 7939188,
+      "missDistanceLunar": 20.64,
+      "velocityKmh": 61990,
+      "diameterMinM": 1171,
+      "diameterMaxM": 2618,
+      "hazardous": true,
+      "nasaUrl": "https://ssd.jpl.nasa.gov/tools/sbdb_lookup.html#/?sstr=2005693"
+    },
     {
       "id": "3976579",
       "name": "(2020 AF2)",
@@ -69,32 +82,6 @@
       "nasaUrl": "https://ssd.jpl.nasa.gov/tools/sbdb_lookup.html#/?sstr=3837511"
     },
     {
-      "id": "3448069",
-      "name": "(2009 DT10)",
-      "closeApproachDate": "2026-12-26",
-      "closeApproachFull": "2026-Dec-26 21:01",
-      "missDistanceKm": 29079940,
-      "missDistanceLunar": 75.62,
-      "velocityKmh": 44798,
-      "diameterMinM": 72,
-      "diameterMaxM": 161,
-      "hazardous": false,
-      "nasaUrl": "https://ssd.jpl.nasa.gov/tools/sbdb_lookup.html#/?sstr=3448069"
-    },
-    {
-      "id": "3836963",
-      "name": "(2018 YV)",
-      "closeApproachDate": "2026-12-26",
-      "closeApproachFull": "2026-Dec-26 15:27",
-      "missDistanceKm": 35246839,
-      "missDistanceLunar": 91.65,
-      "velocityKmh": 40798,
-      "diameterMinM": 88,
-      "diameterMaxM": 198,
-      "hazardous": false,
-      "nasaUrl": "https://ssd.jpl.nasa.gov/tools/sbdb_lookup.html#/?sstr=3836963"
-    },
-    {
       "id": "3612847",
       "name": "(2012 UE34)",
       "closeApproachDate": "2026-12-27",
@@ -134,32 +121,6 @@
       "nasaUrl": "https://ssd.jpl.nasa.gov/tools/sbdb_lookup.html#/?sstr=3884027"
     },
     {
-      "id": "3652985",
-      "name": "(2013 UG1)",
-      "closeApproachDate": "2026-12-26",
-      "closeApproachFull": "2026-Dec-26 22:31",
-      "missDistanceKm": 42285725,
-      "missDistanceLunar": 109.96,
-      "velocityKmh": 73631,
-      "diameterMinM": 81,
-      "diameterMaxM": 180,
-      "hazardous": false,
-      "nasaUrl": "https://ssd.jpl.nasa.gov/tools/sbdb_lookup.html#/?sstr=3652985"
-    },
-    {
-      "id": "3757727",
-      "name": "(2016 QZ1)",
-      "closeApproachDate": "2026-12-26",
-      "closeApproachFull": "2026-Dec-26 22:01",
-      "missDistanceKm": 43190178,
-      "missDistanceLunar": 112.31,
-      "velocityKmh": 44992,
-      "diameterMinM": 73,
-      "diameterMaxM": 164,
-      "hazardous": false,
-      "nasaUrl": "https://ssd.jpl.nasa.gov/tools/sbdb_lookup.html#/?sstr=3757727"
-    },
-    {
       "id": "3177201",
       "name": "(2004 EU22)",
       "closeApproachDate": "2026-12-29",
@@ -171,6 +132,19 @@
       "diameterMaxM": 98,
       "hazardous": false,
       "nasaUrl": "https://ssd.jpl.nasa.gov/tools/sbdb_lookup.html#/?sstr=3177201"
+    },
+    {
+      "id": "3739390",
+      "name": "(2016 AG65)",
+      "closeApproachDate": "2026-12-30",
+      "closeApproachFull": "2026-Dec-30 14:25",
+      "missDistanceKm": 43982562,
+      "missDistanceLunar": 114.37,
+      "velocityKmh": 11792,
+      "diameterMinM": 56,
+      "diameterMaxM": 124,
+      "hazardous": false,
+      "nasaUrl": "https://ssd.jpl.nasa.gov/tools/sbdb_lookup.html#/?sstr=3739390"
     },
     {
       "id": "3732114",
@@ -238,19 +212,6 @@
       "nasaUrl": "https://ssd.jpl.nasa.gov/tools/sbdb_lookup.html#/?sstr=3407677"
     },
     {
-      "id": "3738552",
-      "name": "(2015 YT)",
-      "closeApproachDate": "2026-12-26",
-      "closeApproachFull": "2026-Dec-26 04:44",
-      "missDistanceKm": 68597378,
-      "missDistanceLunar": 178.37,
-      "velocityKmh": 79913,
-      "diameterMinM": 18,
-      "diameterMaxM": 40,
-      "hazardous": false,
-      "nasaUrl": "https://ssd.jpl.nasa.gov/tools/sbdb_lookup.html#/?sstr=3738552"
-    },
-    {
       "id": "3842591",
       "name": "(2019 KG2)",
       "closeApproachDate": "2026-12-29",
@@ -262,6 +223,19 @@
       "diameterMaxM": 39,
       "hazardous": false,
       "nasaUrl": "https://ssd.jpl.nasa.gov/tools/sbdb_lookup.html#/?sstr=3842591"
+    },
+    {
+      "id": "3469644",
+      "name": "(2009 SW171)",
+      "closeApproachDate": "2026-12-28",
+      "closeApproachFull": "2026-Dec-28 01:24",
+      "missDistanceKm": 73327704,
+      "missDistanceLunar": 190.67,
+      "velocityKmh": 25999,
+      "diameterMinM": 16,
+      "diameterMaxM": 36,
+      "hazardous": false,
+      "nasaUrl": "https://ssd.jpl.nasa.gov/tools/sbdb_lookup.html#/?sstr=3469644"
     }
   ]
 }
