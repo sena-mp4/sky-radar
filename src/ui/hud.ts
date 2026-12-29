@@ -2,35 +2,102 @@ import {
   AsteroidRealtimePosition,
   formatLightTime,
 } from '../astronomy/asteroidMath';
+import { DEEP_SKY_OBJECTS } from '../astronomy/deepSkyCatalog';
+import {
+  computeBodyEphemeris,
+  computeQuickJumpEvents,
+  computeSkyTwilightSummary,
+} from '../astronomy/ephemerisMath';
 import { FlightCameraState } from '../astronomy/flightMath';
 import { CameraMode } from '../astronomy/globeMath';
 import { HitTarget } from '../astronomy/projection';
 import { SatelliteLookAngles } from '../astronomy/satelliteMath';
-import { azimuthToCardinal, ObserverLocation } from '../astronomy/skyMath';
-import { PRESET_CITIES } from '../config/constants';
-import { OrbitCameraState, SurfaceCameraState } from '../renderer/globeRenderer';
+import {
+  azimuthToCardinal,
+  getSolarSystemBodies,
+  ObserverLocation,
+  SolarSystemBodyInfo,
+  StarRecord,
+} from '../astronomy/skyMath';
+import {
+  PLANET_PHYSICAL_FACTS,
+  PRESET_CITIES,
+  SOLAR_BODY_META,
+} from '../config/constants';
+import {
+  getGraphicsProfile,
+  GRAPHICS_PROFILES,
+  GraphicsTier,
+} from '../config/graphicsQuality';
+import type {
+  OrbitCameraState,
+  RenderTelemetry,
+  SurfaceCameraState,
+} from '../renderer/globeRenderer';
 import { AsteroidsFeed, IssFeedState } from '../services/spaceFeeds';
+import {
+  HudTheme,
+  RadarHit,
+  renderIssGroundTrackSvg,
+  renderMoonPhaseSvg,
+  renderPolarSkyRadar,
+  renderVisibilitySparklineSvg,
+} from './radarCharts';
 
-export type ActiveDrawer = 'none' | 'location' | 'iss' | 'asteroids';
+export type ActiveDrawer = 'none' | 'catalog' | 'radar' | 'time' | 'system';
+
+export type CatalogCategory =
+  | 'all'
+  | 'planets'
+  | 'neos'
+  | 'deepsky'
+  | 'stars'
+  | 'craft';
+
+export type NeoFilter = 'all' | 'pha' | 'visible';
+
+export interface TimeWarpRate {
+  label: string;
+  /** Simulated seconds per real second */
+  multiplier: number;
+}
+
+export const TIME_WARP_RATES: TimeWarpRate[] = [
+  { label: '-1D/s', multiplier: -86_400 },
+  { label: '-1H/s', multiplier: -3_600 },
+  { label: '1×', multiplier: 1 },
+  { label: '60×', multiplier: 60 },
+  { label: '1H/s', multiplier: 3_600 },
+  { label: '1D/s', multiplier: 86_400 },
+  { label: '7D/s', multiplier: 604_800 },
+];
 
 export interface HudCallbacks {
   onSetCameraMode: (mode: CameraMode) => void;
+  onSetQuality: (tier: GraphicsTier) => void;
+  onSetTheme: (theme: HudTheme) => void;
   onToggleConstellations: () => void;
   onToggleGrid: () => void;
   onToggleLabels: () => void;
   onToggleAsteroidsLayer: () => void;
+  onToggleSolarOrbits: () => void;
   onToggleSpaceFx: () => void;
   onToggleCockpit: () => void;
-  onToggleTheme: () => void;
   onToggleFreeFlight: () => void;
+  onToggleCompass: () => void;
   onThrustHold: (forwardDir: number) => void;
   onApproachTarget: (target: HitTarget) => void;
+  onFocusSolarBody: (bodyId: string) => void;
   onFocusAsteroid: (asteroidId: string) => void;
+  onSelectCatalogTarget: (id: string, kind: string) => void;
   onInspectFromSurface: (target: HitTarget) => void;
   onSlewOrbitToTarget: (target: HitTarget) => void;
   onResetView: () => void;
+  onTogglePlayPause: () => void;
+  onSetTimeWarpRate: (multiplier: number) => void;
   onTimeOffsetHours: (hoursDelta: number) => void;
   onSetSliderHours: (hoursFromBase: number) => void;
+  onJumpToDate: (date: Date) => void;
   onResetNow: () => void;
   onSelectLocation: (loc: ObserverLocation) => void;
   onRequestGeolocation: () => void;
@@ -43,10 +110,17 @@ export interface HudCallbacks {
 export interface HudState {
   date: Date;
   isLive: boolean;
+  isPlaying: boolean;
+  timeWarpRate: number;
   sliderHours: number;
   location: ObserverLocation;
   geoStatus: string | null;
   cameraMode: CameraMode;
+  quality: GraphicsTier;
+  theme: HudTheme;
+  telemetry: RenderTelemetry;
+  compassSupported: boolean;
+  compassActive: boolean;
   orbitCamera: OrbitCameraState;
   flightCamera: FlightCameraState;
   surfaceCamera: SurfaceCameraState;
@@ -55,11 +129,12 @@ export interface HudState {
   showGrid: boolean;
   showLabels: boolean;
   showAsteroids: boolean;
+  showSolarOrbits: boolean;
   showSpaceFx: boolean;
   showCockpit: boolean;
-  theme: 'dark' | 'light';
   selectedTarget: HitTarget | null;
   activeDrawer: ActiveDrawer;
+  stars: StarRecord[];
   issFeed: IssFeedState;
   issLook: SatelliteLookAngles | null;
   asteroids: AsteroidsFeed;
@@ -67,550 +142,701 @@ export interface HudState {
 }
 
 const ICONS = {
-  radar: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.5" stroke-opacity="0.6"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/><rect x="15.5" y="6.5" width="2.5" height="2.5" fill="currentColor" stroke="none"/></svg>`,
-  globe: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4.2" ry="9"/><path d="M3.5 9.5h17M3.5 14.5h17"/></svg>`,
-  horizon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" aria-hidden="true"><path d="M2 17h20"/><path d="M5.5 17a6.5 6.5 0 0 1 13 0"/><path d="M12 4v3"/><rect x="10.8" y="8" width="2.4" height="2.4" fill="currentColor" stroke="none"/></svg>`,
-  pin: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" aria-hidden="true"><path d="M12 21l-5.5-7a6.5 6.5 0 1 1 11 0L12 21Z"/><circle cx="12" cy="10" r="2"/></svg>`,
-  constellations: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" aria-hidden="true"><circle cx="6" cy="7" r="1.4" fill="currentColor"/><circle cx="17" cy="6" r="1.4" fill="currentColor"/><circle cx="13" cy="13" r="1.4" fill="currentColor"/><circle cx="7" cy="18" r="1.4" fill="currentColor"/><circle cx="18" cy="17" r="1.4" fill="currentColor"/><path d="M6 7l11-1-4 7-6 5m6-5 5 4"/></svg>`,
-  grid: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" aria-hidden="true"><rect x="3" y="3" width="18" height="18"/><path d="M9 3v18M15 3v18M3 9h18M3 15h18"/></svg>`,
-  tag: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" aria-hidden="true"><path d="M4 7V4h16v3M12 4v16M8.5 20h7"/></svg>`,
-  iss: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" aria-hidden="true"><path d="M3 12h18M7 6v12M17 6v12M4.5 8.5v7M19.5 8.5v7"/><rect x="10" y="10" width="4" height="4" fill="currentColor" stroke="none"/></svg>`,
-  asteroid: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" aria-hidden="true"><path d="M14.5 4.5 19 9l-2 7-7 3.5-5-4.5 2-7.5 7.5-3Z"/><circle cx="10.5" cy="10.5" r="1.2"/><circle cx="14.2" cy="14" r="0.9"/></svg>`,
-  fx: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" aria-hidden="true"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5L18 18M18 6l-2.5 2.5M8.5 15.5L6 18"/><circle cx="12" cy="12" r="2"/></svg>`,
-  cockpit: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" aria-hidden="true"><path d="M3 18L7 5h10l4 13H3Z"/><path d="M9 5l-2 13M15 5l2 13"/></svg>`,
-  theme: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/></svg>`,
-  center: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" aria-hidden="true"><path d="M8 4H4v4M16 4h4v4M8 20H4v-4M16 20h4v-4"/><circle cx="12" cy="12" r="2.5"/></svg>`,
-  close: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>`,
-  refresh: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.6-4.4L4 8m0-4v4h4"/><path d="M4 13a8 8 0 0 0 14.6 4.4L20 16m0 4v-4h-4"/></svg>`,
-  reticle: `<svg class="reticle-svg" viewBox="0 0 80 80" width="80" height="80" fill="none" aria-hidden="true">
-    <path class="reticle-brackets" d="M14 24V14H24M56 14H66V24M66 56V66H56M24 66H14V56" stroke-width="1.6"/>
-    <circle class="reticle-ring" cx="40" cy="40" r="21" stroke-width="1.1" stroke-dasharray="11 7"/>
-    <path class="reticle-ticks" d="M40 9V16M40 64V71M9 40H16M64 40H71" stroke-width="1.3"/>
-    <path class="reticle-lead" d="M55 25L64 16H78" stroke-width="1"/>
-  </svg>`,
+  explore: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polygon points="10,10 16,8 14,14 8,16" fill="currentColor" stroke="none"/></svg>`,
+  catalog: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4.2-4.2"/></svg>`,
+  radar: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.5" stroke-opacity="0.65"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/><circle cx="15.5" cy="8.5" r="1.5" fill="currentColor" stroke="none"/></svg>`,
+  time: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>`,
+  system: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 7h10M18 7h2M4 12h4M12 12h8M4 17h12M20 17h0"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="17" r="2"/></svg>`,
+  globe: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3.5 9.5h17M3.5 14.5h17"/></svg>`,
+  solar: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="3.5" fill="currentColor" stroke="none"/><ellipse cx="12" cy="12" rx="9" ry="4.5" transform="rotate(-22 12 12)"/><circle cx="19" cy="9" r="1.5" fill="currentColor" stroke="none"/></svg>`,
+  horizon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M2 17h20"/><path d="M5.5 17a6.5 6.5 0 0 1 13 0"/><path d="M12 4v3"/></svg>`,
+  flight: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><polygon points="12,3 20,20 12,16 4,20"/></svg>`,
+  close: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>`,
+  reticle: `<svg class="reticle-svg" viewBox="0 0 72 72" width="72" height="72" fill="none" aria-hidden="true"><path class="reticle-brackets" d="M12 22V12H22M50 12H60V22M60 50V60H50M22 60H12V50" stroke-width="1.6"/><circle class="reticle-ring" cx="36" cy="36" r="18" stroke-width="1.1" stroke-dasharray="10 6"/><path class="reticle-ticks" d="M36 8V14M36 58V64M8 36H14M58 36H64" stroke-width="1.2"/></svg>`,
 };
 
-function createEl<K extends keyof HTMLElementTagNameMap>(
+function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
   className?: string,
   text?: string,
 ): HTMLElementTagNameMap[K] {
-  const el = document.createElement(tag);
-  if (className) el.className = className;
-  if (text !== undefined) el.textContent = text;
-  return el;
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
 }
 
-function createMetricTile(label: string, value: string, span2 = false): HTMLElement {
-  const tile = createEl('div', span2 ? 'metric-tile span-2' : 'metric-tile');
-  tile.append(createEl('span', 'metric-label', label), createEl('strong', 'metric-value', value));
-  return tile;
+function makeMetric(label: string, value: string, span2 = false): HTMLElement {
+  const box = el('div', span2 ? 'metric-tile span-2' : 'metric-tile');
+  box.append(el('span', 'metric-label', label), el('strong', 'metric-value', value));
+  return box;
 }
 
-function formatCoordLat(lat: number): string {
-  const hemi = lat >= 0 ? 'N' : 'S';
-  return `${Math.abs(lat).toFixed(2)}°${hemi}`;
+function makeIvoryMetric(label: string, value: string): HTMLElement {
+  const box = el('div', 'ivory-metric');
+  box.append(el('span', undefined, label), el('strong', undefined, value));
+  return box;
 }
 
-function formatCoordLon(lon: number): string {
-  const hemi = lon >= 0 ? 'L' : 'O';
-  return `${Math.abs(lon).toFixed(2)}°${hemi}`;
+function formatLat(lat: number): string {
+  return `${Math.abs(lat).toFixed(2)}°${lat >= 0 ? 'N' : 'S'}`;
 }
 
-function formatDeltaOffset(date: Date, isLive: boolean): string {
-  if (isLive) return 'T+00:00';
-  const diffMin = Math.round((date.getTime() - Date.now()) / 60_000);
-  const sign = diffMin >= 0 ? '+' : '-';
-  const abs = Math.abs(diffMin);
-  const h = Math.floor(abs / 60);
-  const m = abs % 60;
-  return `T${sign}${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+function formatLon(lon: number): string {
+  return `${Math.abs(lon).toFixed(2)}°${lon >= 0 ? 'L' : 'O'}`;
 }
 
-function formatPitchLadder(): string {
-  const ticks = [60, 45, 30, 15, 0, -15, -30, -45, -60];
-  return ticks
-    .map(
-      (deg) =>
-        `<div class="pitch-tick ${deg === 0 ? 'major' : ''}"><span>${deg > 0 ? `+${deg}` : deg}</span><i></i></div>`,
-    )
-    .join('');
+function formatClockTime(d: Date | null): string {
+  if (!d) return '--:--';
+  return d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+}
+
+function toDatetimeLocalValue(d: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function modeLabel(mode: CameraMode): string {
+  if (mode === 'solar') return 'SOLAR';
+  if (mode === 'surface') return 'SUPERFÍCIE';
+  return 'ÓRBITA';
+}
+
+function qualityShort(tier: GraphicsTier): string {
+  return getGraphicsProfile(tier).shortLabel;
 }
 
 export class SkyHud {
-  private root: HTMLElement;
-  private callbacks: HudCallbacks;
+  private readonly root: HTMLElement;
+  private readonly cb: HudCallbacks;
 
+  private elLiveAnnouncer!: HTMLElement;
   private elSpaceFxLayer!: HTMLElement;
   private elTransitionBanner!: HTMLElement;
   private elSpacecraftHud!: HTMLElement;
   private elSurfaceCockpitHud!: HTMLElement;
   private elFlightBoresight!: HTMLElement;
-  private elFlightHint!: HTMLElement;
-  private elFlightToggleBtn!: HTMLButtonElement;
-  private elThrustFwdBtn!: HTMLButtonElement;
-  private elThrustRevBtn!: HTMLButtonElement;
-  private elBusTrk!: HTMLElement;
-
-  private elElPointer!: HTMLElement;
-  private elGaugeElVal!: HTMLElement;
-  private elGaugeZoomVal!: HTMLElement;
-  private elGaugeSkyVal!: HTMLElement;
-  private elSurfaceTrk!: HTMLElement;
+  private elFlightMobileBar!: HTMLElement;
+  private elCompassBadge!: HTMLElement;
 
   private elReticle!: HTMLElement;
   private elReticleName!: HTMLElement;
   private elReticleMeta!: HTMLElement;
 
-  private elLocationBtn!: HTMLButtonElement;
-  private elLocationLabel!: HTMLElement;
-  private elLocationCoords!: HTMLElement;
+  private elTopLed!: HTMLElement;
   private elTopClock!: HTMLElement;
-  private elTopDate!: HTMLElement;
-  private elTopLiveLed!: HTMLElement;
-
-  private elTapeMode!: HTMLElement;
-  private elTapeCell1!: HTMLElement;
-  private elTapeCell2!: HTMLElement;
-  private elTapeStatus!: HTMLElement;
+  private elMobileModeBtn!: HTMLButtonElement;
+  private elQualityPill!: HTMLButtonElement;
+  private elTopSearchBtn!: HTMLButtonElement;
 
   private elModeOrbitBtn!: HTMLButtonElement;
+  private elModeSolarBtn!: HTMLButtonElement;
   private elModeSurfaceBtn!: HTMLButtonElement;
-  private elConstBtn!: HTMLButtonElement;
-  private elGridBtn!: HTMLButtonElement;
-  private elLabelsBtn!: HTMLButtonElement;
-  private elAstBtn!: HTMLButtonElement;
-  private elAstBadge!: HTMLElement;
-  private elIssBtn!: HTMLButtonElement;
-  private elIssDot!: HTMLElement;
-  private elFxBtn!: HTMLButtonElement;
-  private elCockpitBtn!: HTMLButtonElement;
-  private elThemeBtn!: HTMLButtonElement;
-  private elThemeLabel!: HTMLElement;
+  private elModeFlightBtn!: HTMLButtonElement;
 
-  private elLocationDrawer!: HTMLElement;
+  private elLeftRail!: HTMLElement;
+  private elSkyStatusBody!: HTMLElement;
+  private elVisiblePlanetsBody!: HTMLElement;
+
+  private elDockTabs = new Map<ActiveDrawer, HTMLButtonElement>();
+  private elCatalogDrawer!: HTMLElement;
+  private elCatalogInput!: HTMLInputElement;
+  private elCatalogFilters!: HTMLElement;
+  private elCatalogList!: HTMLElement;
+
+  private elRadarDrawer!: HTMLElement;
+  private elRadarCanvas!: HTMLCanvasElement;
+  private elRadarIssWrap!: HTMLElement;
+  private elRadarIssMetrics!: HTMLElement;
+  private elRadarNeoFilters!: HTMLElement;
+  private elRadarNeoTable!: HTMLElement;
+  private elRadarEphTable!: HTMLElement;
+
+  private elTimeDrawer!: HTMLElement;
+  private elTimeBadge!: HTMLElement;
+  private elTimeDisplay!: HTMLElement;
+  private elPlayBtn!: HTMLButtonElement;
+  private elWarpPills!: HTMLElement;
+  private elTimeSlider!: HTMLInputElement;
+  private elDatetimeInput!: HTMLInputElement;
+  private elJumpGrid!: HTMLElement;
+
+  private elSystemDrawer!: HTMLElement;
+  private elTierGrid!: HTMLElement;
+  private elTierDesc!: HTMLElement;
+  private elTelFps!: HTMLElement;
+  private elTelDpr!: HTMLElement;
+  private elTelDraws!: HTMLElement;
+  private elTelTris!: HTMLElement;
+  private elThemePills!: HTMLElement;
+  private elToggleList!: HTMLElement;
+  private elCompassBtn!: HTMLButtonElement;
   private elGeoStatus!: HTMLElement;
-  private elIssDrawer!: HTMLElement;
-  private elIssContent!: HTMLElement;
-  private elAsteroidsDrawer!: HTMLElement;
-  private elAsteroidsContent!: HTMLElement;
+  private elInputLat!: HTMLInputElement;
+  private elInputLon!: HTMLInputElement;
+
   private elInfoCard!: HTMLElement;
 
-  private elTimeDisplay!: HTMLElement;
-  private elTimeOffset!: HTMLElement;
-  private elLiveBadge!: HTMLElement;
-  private elLiveBadgeText!: HTMLElement;
-  private elSlider!: HTMLInputElement;
+  private catalogQuery = '';
+  private catalogCategory: CatalogCategory = 'all';
+  private neoFilter: NeoFilter = 'all';
+  private radarHits: RadarHit[] = [];
 
-  private lastAstSignature = '';
-  private astLiveNodes = new Map<string, { distEl: HTMLElement; altEl: HTMLElement }>();
   private lastCameraMode: CameraMode = 'orbit';
+  private lastState: HudState | null = null;
+  private lastSlowRefreshMs = 0;
   private transitionTimer: number | null = null;
-
   private fxEnabled = true;
   private meteorTimer: number | null = null;
-  private supernovaTimer: number | null = null;
+  private novaTimer: number | null = null;
   private reducedMotion =
     typeof window !== 'undefined' &&
     window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
   constructor(root: HTMLElement, callbacks: HudCallbacks) {
     this.root = root;
-    this.callbacks = callbacks;
+    this.cb = callbacks;
     this.buildDom();
     this.startSpaceFxLoop();
   }
 
   private buildDom(): void {
-    const pitchMarkup = formatPitchLadder();
     this.root.innerHTML = `
+      <div class="sr-only" id="hud-announcer" aria-live="polite" aria-atomic="true"></div>
       <div class="space-fx-layer" id="space-fx-layer" aria-hidden="true"></div>
-
       <div class="cockpit-transition hidden" id="cockpit-transition" aria-hidden="true"></div>
 
       <div class="spacecraft-hud" id="spacecraft-hud" aria-hidden="true">
-        <div class="cockpit-corner tl"></div>
-        <div class="cockpit-corner tr"></div>
         <div class="flight-boresight hidden" id="flight-boresight">
-          <svg viewBox="0 0 64 64" width="64" height="64" fill="none" aria-hidden="true">
-            <path d="M22 32H10M54 32H42M32 22V14M32 50V42" stroke="currentColor" stroke-width="1.2"/>
-            <path d="M26 26L32 30L38 26" stroke="#E85A24" stroke-width="1.3"/>
-            <circle cx="32" cy="32" r="1.5" fill="#1FC8D4"/>
+          <svg viewBox="0 0 56 56" width="56" height="56" fill="none">
+            <path d="M18 28H8M48 28H38M28 18V8M28 48V38" stroke="currentColor" stroke-width="1.2"/>
+            <circle cx="28" cy="28" r="2" fill="#00B4D8"/>
           </svg>
         </div>
-        <div class="cockpit-corner bl">
-          <span class="bus-readout" id="flight-hint">WASD VOAR · Q/E ALT · SHIFT BOOST · R ÓRBITA</span>
+        <div class="flight-mobile-bar hidden" id="flight-mobile-bar">
+          <button type="button" class="cta-dark-btn" id="btn-thrust-fwd" aria-label="Impulso para frente">▲</button>
+          <button type="button" class="cta-dark-btn" id="btn-thrust-rev" aria-label="Impulso para trás">▼</button>
+          <button type="button" class="cta-dark-btn" id="btn-exit-flight">ÓRBITA FIXA</button>
         </div>
-        <div class="cockpit-corner br flight-controls-bar">
-          <button type="button" class="cockpit-mini-btn" id="btn-thrust-fwd" title="Impulsionar para frente (W)">▲ IMPULSO</button>
-          <button type="button" class="cockpit-mini-btn" id="btn-thrust-rev" title="Impulsionar para trás (S)">▼ RÉ</button>
-          <button type="button" class="cockpit-mini-btn" id="btn-toggle-flight" title="Alternar Voo Livre WASD / Órbita Fixa">VOO LIVRE</button>
-          <span class="bus-readout" id="bus-trk">TRK: STANDBY</span>
-        </div>
-        <div class="pitch-ladder left">${pitchMarkup}</div>
-        <div class="pitch-ladder right">${pitchMarkup}</div>
       </div>
 
       <div class="surface-cockpit-hud hidden" id="surface-cockpit-hud" aria-hidden="true">
-        <svg class="canopy-top-svg" viewBox="0 0 1440 160" preserveAspectRatio="none" aria-hidden="true">
-          <polygon class="canopy-plate" points="0,0 290,0 135,140 0,140" stroke-width="1.5"/>
-          <line class="canopy-accent-cyan" x1="275" y1="0" x2="122" y2="140" stroke-width="1"/>
-          <polygon class="canopy-plate" points="1440,0 1150,0 1305,140 1440,140" stroke-width="1.5"/>
-          <line class="canopy-accent-cyan" x1="1165" y1="0" x2="1318" y2="140" stroke-width="1"/>
+        <svg class="canopy-top-svg" viewBox="0 0 1440 120" preserveAspectRatio="none">
+          <polygon class="canopy-plate" points="0,0 240,0 110,108 0,108" stroke-width="1.4"/>
+          <line class="canopy-accent-cyan" x1="226" y1="0" x2="100" y2="108" stroke-width="1"/>
+          <polygon class="canopy-plate" points="1440,0 1200,0 1330,108 1440,108" stroke-width="1.4"/>
+          <line class="canopy-accent-cyan" x1="1214" y1="0" x2="1340" y2="108" stroke-width="1"/>
         </svg>
-
-        <svg class="canopy-bottom-svg" viewBox="0 0 1440 150" preserveAspectRatio="none" aria-hidden="true">
-          <polygon class="canopy-plate" points="0,150 0,38 220,104 385,150" stroke-width="1.5"/>
-          <line class="canopy-accent-orange" x1="14" y1="54" x2="215" y2="112" stroke-width="1.5"/>
-          <polygon class="canopy-plate" points="1440,150 1440,38 1220,104 1055,150" stroke-width="1.5"/>
-          <line class="canopy-accent-cyan" x1="1426" y1="54" x2="1225" y2="112" stroke-width="1.5"/>
+        <svg class="canopy-bottom-svg" viewBox="0 0 1440 120" preserveAspectRatio="none">
+          <polygon class="canopy-plate" points="0,120 0,24 190,82 320,120" stroke-width="1.4"/>
+          <line class="canopy-accent-orange" x1="14" y1="36" x2="185" y2="90" stroke-width="1.5"/>
+          <polygon class="canopy-plate" points="1440,120 1440,24 1250,82 1120,120" stroke-width="1.4"/>
+          <line class="canopy-accent-cyan" x1="1426" y1="36" x2="1255" y2="90" stroke-width="1.5"/>
         </svg>
-
-        <div class="cockpit-gauge left">
-          <span class="gauge-title">ELEV</span>
-          <div class="el-scale">
-            <span class="el-mark">+90°</span>
-            <span class="el-mark">+45°</span>
-            <span class="el-mark">00°</span>
-            <div class="el-pointer" id="surface-el-pointer"></div>
-          </div>
-          <span class="gauge-value" id="gauge-el-val">+26°</span>
-        </div>
-
-        <div class="cockpit-gauge right">
-          <span class="gauge-title">ÓPTICA</span>
-          <span class="gauge-value" id="gauge-zoom-val">1.0×</span>
-          <span class="gauge-sub" id="gauge-sky-val">NOITE</span>
-        </div>
-
-        <div class="cockpit-wing left">
-          <span class="bus-readout">LANDER-01 // COCKPIT SUPERFÍCIE · ESTAB: ATIVA</span>
-        </div>
-        <div class="cockpit-wing right">
-          <span class="bus-readout" id="surface-trk">ALVO: VARREDURA</span>
-        </div>
       </div>
+
+      <div class="compass-active-badge hidden" id="compass-badge" aria-hidden="true">BÚSSOLA AR ATIVA</div>
 
       <div class="target-reticle hidden" id="target-reticle" aria-hidden="true">
         ${ICONS.reticle}
         <div class="reticle-tag">
-          <span class="reticle-name" id="reticle-name">TARGET</span>
-          <span class="reticle-meta" id="reticle-meta">ALT -- / AZ --</span>
+          <span class="reticle-name" id="reticle-name">ALVO</span>
+          <span class="reticle-meta" id="reticle-meta">--</span>
         </div>
       </div>
 
       <header class="hud-top">
-        <div class="hud-panel hud-brand-cluster">
-          <div class="arc-stripe" aria-hidden="true">
-            <span class="arc-c"></span><span class="arc-a"></span><span class="arc-o"></span>
+        <div class="topbar-left">
+          <div class="topbar-pill hud-glass">
+            <span class="brand-mark-wrap">
+              <span class="arc-mini-bars" aria-hidden="true">
+                <span class="c"></span><span class="e"></span><span class="y"></span><span class="o"></span>
+              </span>
+              <span class="brand-title">SKY RADAR</span>
+            </span>
+            <span class="status-led" id="top-live-led"></span>
+            <time class="top-clock" id="top-clock">--:--</time>
           </div>
-          <div class="brand-header-row">
-            <div class="brand-id">
-              <span class="brand-mark">${ICONS.radar}</span>
-              <span class="brand-name">SKY RADAR</span>
-              <span class="sys-code">SYS-03</span>
-            </div>
-            <div class="header-clock-box">
-              <span class="status-led" id="top-live-led"></span>
-              <time class="top-clock" id="top-clock">--:--:--</time>
-              <span class="top-date" id="top-date">--/--</span>
-            </div>
-          </div>
-          <button type="button" class="location-trigger" id="btn-location" aria-label="Selecionar localização">
-            <span class="btn-icon">${ICONS.pin}</span>
-            <span class="location-text" id="location-label">Teresina, PI</span>
-            <span class="location-coords" id="location-coords">05.09°S / 42.80°O</span>
-          </button>
+          <button type="button" class="top-btn mobile-mode-chip hud-glass" id="btn-mobile-mode" aria-label="Alternar modo de câmera">ÓRBITA</button>
         </div>
 
-        <div class="hud-panel flight-tape" aria-label="Telemetria de atitude da câmera">
-          <span class="tape-mode" id="tape-mode">ORB-DECK</span>
-          <span class="tape-sep" aria-hidden="true"></span>
-          <span class="tape-cell" id="tape-cell-1">SUB 05.09°S 42.80°O</span>
-          <span class="tape-sep" aria-hidden="true"></span>
-          <span class="tape-cell" id="tape-cell-2">ALT 12.100 KM</span>
-          <span class="tape-sep" aria-hidden="true"></span>
-          <span class="tape-status" id="tape-status">TRK: STBY</span>
-        </div>
+        <nav class="desktop-mode-nav hud-glass" aria-label="Modo de visualização">
+          <button type="button" class="mode-pill-btn" id="btn-mode-orbit" aria-pressed="true">${ICONS.globe}<span>ÓRBITA</span></button>
+          <button type="button" class="mode-pill-btn" id="btn-mode-solar" aria-pressed="false">${ICONS.solar}<span>SOLAR</span></button>
+          <button type="button" class="mode-pill-btn" id="btn-mode-surface" aria-pressed="false">${ICONS.horizon}<span>SUPERFÍCIE</span></button>
+          <button type="button" class="mode-pill-btn" id="btn-mode-flight" aria-pressed="false">${ICONS.flight}<span>VOO LIVRE</span></button>
+        </nav>
 
-        <div class="hud-top-right">
-          <div class="hud-panel mode-switcher" role="group" aria-label="Modo de visualização">
-            <button type="button" class="mode-btn" id="btn-mode-orbit" aria-label="Modo Órbita" title="Modo Órbita — Nave Espacial 3D WASD (V)">
-              <span class="btn-icon">${ICONS.globe}</span>
-              <span class="mode-label">ÓRBITA</span>
-            </button>
-            <button type="button" class="mode-btn" id="btn-mode-surface" aria-label="Modo Superfície" title="Modo Superfície — Cockpit & Céu 360° (V)">
-              <span class="btn-icon">${ICONS.horizon}</span>
-              <span class="mode-label">SUPERFÍCIE</span>
-            </button>
-          </div>
-
-          <nav class="hud-panel tac-toolbar" aria-label="Ferramentas do céu">
-            <button type="button" class="tac-btn" id="btn-constellations" aria-label="Alternar constelações" title="Constelações (C)">
-              <span class="btn-icon">${ICONS.constellations}</span>
-              <span class="btn-label">CONSTEL.</span>
-            </button>
-            <button type="button" class="tac-btn" id="btn-grid" aria-label="Alternar grade de coordenadas" title="Grade (G)">
-              <span class="btn-icon">${ICONS.grid}</span>
-              <span class="btn-label">GRADE</span>
-            </button>
-            <button type="button" class="tac-btn" id="btn-labels" aria-label="Alternar nomes" title="Nomes (L)">
-              <span class="btn-icon">${ICONS.tag}</span>
-              <span class="btn-label">NOMES</span>
-            </button>
-            <button type="button" class="tac-btn" id="btn-asteroids" aria-label="Painel de asteroides reais" title="Asteroides reais NASA/JPL (N para camada 3D)">
-              <span class="btn-icon">${ICONS.asteroid}</span>
-              <span class="btn-label">NEOS</span>
-              <span class="count-chip" id="ast-badge">0</span>
-            </button>
-            <button type="button" class="tac-btn" id="btn-iss" aria-label="Painel da Estação Espacial" title="ISS ao vivo">
-              <span class="btn-icon">${ICONS.iss}</span>
-              <span class="btn-label">ISS</span>
-              <span class="status-dot" id="iss-dot"></span>
-            </button>
-            <button type="button" class="tac-btn" id="btn-fx" aria-label="Alternar efeitos espaciais" title="Estrelas cadentes & supernovas (X)">
-              <span class="btn-icon">${ICONS.fx}</span>
-              <span class="btn-label">FX</span>
-            </button>
-            <button type="button" class="tac-btn hidden" id="btn-cockpit" aria-label="Alternar cabine da nave" title="Cabine da nave (H)">
-              <span class="btn-icon">${ICONS.cockpit}</span>
-              <span class="btn-label">CABINE</span>
-            </button>
-            <button type="button" class="tac-btn" id="btn-theme" aria-label="Alternar tema claro e escuro" title="Alternar tema Claro/Escuro (T)">
-              <span class="btn-icon">${ICONS.theme}</span>
-              <span class="btn-label" id="theme-label">CLARO</span>
-            </button>
-            <button type="button" class="tac-btn icon-only" id="btn-reset-view" aria-label="Centralizar visualização" title="Centralizar / Órbita padrão (R)">
-              <span class="btn-icon">${ICONS.center}</span>
-            </button>
-          </nav>
+        <div class="topbar-right">
+          <button type="button" class="top-btn hud-glass" id="btn-top-search" aria-label="Abrir busca no catálogo" title="Buscar (/)">${ICONS.catalog}</button>
+          <button type="button" class="top-btn quality-pill hud-glass" id="btn-quality-pill" aria-label="Alternar qualidade gráfica" title="Qualidade gráfica (Q)">MED</button>
         </div>
       </header>
 
-      <section class="hud-panel drawer-panel hidden" id="drawer-location" aria-label="Local do Observador">
-        <div class="arc-stripe" aria-hidden="true">
-          <span class="arc-c"></span><span class="arc-a"></span><span class="arc-o"></span>
-        </div>
-        <div class="sheet-header">
-          <div>
-            <span class="sheet-eyebrow">NAV-POS // OBSERVADOR</span>
-            <h2 class="sheet-title">LOCALIZAÇÃO</h2>
-          </div>
-          <button type="button" class="icon-close" data-close-drawer aria-label="Fechar painel">${ICONS.close}</button>
-        </div>
-        <button type="button" class="action-btn accent full-width" id="btn-geolocate">
-          <span class="btn-icon">${ICONS.pin}</span>
-          <span>USAR MINHA LOCALIZAÇÃO (LOCAL)</span>
-        </button>
-        <p class="privacy-note">Processada estritamente em memória local, sem envio a servidores.</p>
-        <p class="geo-status hidden" id="geo-status"></p>
-        <div class="preset-grid" id="preset-grid"></div>
-        <form class="manual-coords" id="manual-coords-form">
-          <label class="field-box">
-            <span>LAT</span>
-            <input type="number" step="0.01" min="-90" max="90" id="input-lat" required />
-          </label>
-          <label class="field-box">
-            <span>LON</span>
-            <input type="number" step="0.01" min="-180" max="180" id="input-lon" required />
-          </label>
-          <button type="submit" class="action-btn">APLICAR</button>
-        </form>
-      </section>
-
-      <section class="hud-panel drawer-panel hidden" id="drawer-iss" aria-label="Telemetria da Estação Espacial">
-        <div class="arc-stripe" aria-hidden="true">
-          <span class="arc-c"></span><span class="arc-a"></span><span class="arc-o"></span>
-        </div>
-        <div class="sheet-header">
-          <div>
-            <span class="sheet-eyebrow">LEO-TRK // AO VIVO</span>
-            <h2 class="sheet-title">ESTAÇÃO ESPACIAL (ISS)</h2>
-          </div>
-          <div class="sheet-header-actions">
-            <button type="button" class="icon-close" id="btn-refresh-iss" aria-label="Atualizar telemetria ISS" title="Atualizar agora">${ICONS.refresh}</button>
-            <button type="button" class="icon-close" data-close-drawer aria-label="Fechar painel">${ICONS.close}</button>
-          </div>
-        </div>
-        <div id="iss-content"></div>
-      </section>
-
-      <section class="hud-panel drawer-panel drawer-tall hidden" id="drawer-asteroids" aria-label="Asteroides Próximos da Terra">
-        <div class="arc-stripe" aria-hidden="true">
-          <span class="arc-c"></span><span class="arc-a"></span><span class="arc-o"></span>
-        </div>
-        <div class="sheet-header">
-          <div>
-            <span class="sheet-eyebrow">NASA / JPL CNEOS · TEMPO REAL</span>
-            <h2 class="sheet-title">ASTEROIDES REAIS (NEOS)</h2>
-          </div>
-          <button type="button" class="icon-close" data-close-drawer aria-label="Fechar painel">${ICONS.close}</button>
-        </div>
-        <div class="asteroids-body" id="asteroids-content"></div>
-      </section>
-
-      <aside class="hud-panel info-card hidden" id="info-card" aria-label="Ficha técnica do astro"></aside>
-
-      <footer class="hud-bottom">
-        <div class="hud-panel time-dock">
-          <div class="arc-stripe" aria-hidden="true">
-            <span class="arc-c"></span><span class="arc-a"></span><span class="arc-o"></span>
-          </div>
-          <div class="time-row-top">
-            <div class="time-status">
-              <span class="live-badge" id="live-badge">
-                <span class="live-pulse"></span>
-                <span id="live-badge-text">AO VIVO</span>
-              </span>
-              <span class="time-offset-chip" id="time-offset">T+00:00</span>
-              <time class="time-display" id="time-display"></time>
+      <aside class="left-mission-rail" id="left-mission-rail" aria-label="Telemetria rápida da missão">
+        <section class="ivory-dossier mission-card">
+          <div class="arc-stripe" aria-hidden="true"><span class="arc-c"></span><span class="arc-e"></span><span class="arc-y"></span><span class="arc-o"></span></div>
+          <div class="ivory-dossier-header">
+            <div>
+              <span class="ivory-eyebrow">TELEMETRIA // CÉU LOCAL</span>
+              <h2 class="ivory-title">STATUS DA MISSÃO</h2>
             </div>
-            <button type="button" class="action-btn small primary" id="btn-now">AGORA</button>
           </div>
-          <div class="time-row-controls">
-            <button type="button" class="step-btn" data-delta="-24">-1D</button>
-            <button type="button" class="step-btn" data-delta="-1">-1H</button>
-            <div class="graduated-slider-wrap">
-              <input type="range" id="time-slider" min="-12" max="12" step="0.25" value="0" aria-label="Ajustar horas" />
-              <div class="slider-ruler" aria-hidden="true">
-                <span class="tick major"><i>-12H</i></span>
-                <span class="tick"></span>
-                <span class="tick major"><i>-6H</i></span>
-                <span class="tick"></span>
-                <span class="tick major center"><i>0H</i></span>
-                <span class="tick"></span>
-                <span class="tick major"><i>+6H</i></span>
-                <span class="tick"></span>
-                <span class="tick major"><i>+12H</i></span>
+          <div class="ivory-body" id="sky-status-body"></div>
+        </section>
+
+        <section class="hud-panel hud-glass mission-card">
+          <div class="drawer-header">
+            <div>
+              <span class="drawer-eyebrow">ELEVAÇÃO &gt; 0°</span>
+              <h2 class="drawer-title">VISÍVEIS HOJE</h2>
+            </div>
+          </div>
+          <div class="mission-card-body" id="visible-planets-body"></div>
+        </section>
+      </aside>
+
+      <section class="hud-panel hud-glass drawer-panel hidden" id="drawer-catalog" aria-label="Catálogo e Busca">
+        <div class="arc-stripe" aria-hidden="true"><span class="arc-c"></span><span class="arc-e"></span><span class="arc-y"></span><span class="arc-o"></span></div>
+        <div class="drawer-header">
+          <div>
+            <span class="drawer-eyebrow">OMNISEARCH // ATALHO /</span>
+            <h2 class="drawer-title">CATÁLOGO ESPACIAL</h2>
+          </div>
+          <button type="button" class="icon-close" data-close-drawer aria-label="Fechar catálogo">${ICONS.close}</button>
+        </div>
+        <div class="drawer-body">
+          <input type="search" class="search-input" id="catalog-search" placeholder="Buscar planeta, estrela, Messier, NEO, ISS..." aria-label="Buscar astro" autocomplete="off" />
+          <div class="pill-strip" id="catalog-filters" role="tablist" aria-label="Categorias"></div>
+          <div class="catalog-list" id="catalog-list"></div>
+        </div>
+      </section>
+
+      <section class="hud-panel hud-glass drawer-panel wide-drawer hidden" id="drawer-radar" aria-label="Radar Celeste e Telemetria">
+        <div class="arc-stripe" aria-hidden="true"><span class="arc-c"></span><span class="arc-e"></span><span class="arc-y"></span><span class="arc-o"></span></div>
+        <div class="drawer-header">
+          <div>
+            <span class="drawer-eyebrow">SCOPE // ALL-SKY · ISS · NEOS</span>
+            <h2 class="drawer-title">RADAR &amp; EFEMÉRIDES</h2>
+          </div>
+          <button type="button" class="icon-close" data-close-drawer aria-label="Fechar radar">${ICONS.close}</button>
+        </div>
+        <div class="drawer-body">
+          <div class="radar-grid">
+            <div class="radar-scope-card">
+              <canvas class="polar-radar-canvas" id="polar-radar-canvas" width="260" height="260" aria-label="Radar polar do céu acima do horizonte"></canvas>
+              <div class="radar-legend">
+                <span>N Topo · L Esq</span>
+                <span>Toque para focar</span>
               </div>
             </div>
-            <button type="button" class="step-btn" data-delta="1">+1H</button>
-            <button type="button" class="step-btn" data-delta="24">+1D</button>
+            <div class="radar-iss-col">
+              <div class="section-subhead">
+                <span>ISS AO VIVO (25544)</span>
+                <button type="button" class="filter-pill" id="btn-radar-refresh-iss">ATUALIZAR</button>
+              </div>
+              <div class="iss-track-wrap" id="radar-iss-track"></div>
+              <div class="metric-grid" id="radar-iss-metrics"></div>
+            </div>
+          </div>
+
+          <div class="section-subhead">
+            <span>ASTEROIDES REAIS (NASA/JPL)</span>
+            <div class="pill-strip" id="radar-neo-filters"></div>
+          </div>
+          <div class="table-scroll" id="radar-neo-table"></div>
+
+          <div class="section-subhead">
+            <span>MATRIZ DO SISTEMA SOLAR</span>
+          </div>
+          <div class="table-scroll" id="radar-eph-table"></div>
+        </div>
+      </section>
+
+      <section class="hud-panel hud-glass drawer-panel hidden" id="drawer-time" aria-label="Controle Temporal">
+        <div class="arc-stripe" aria-hidden="true"><span class="arc-c"></span><span class="arc-e"></span><span class="arc-y"></span><span class="arc-o"></span></div>
+        <div class="drawer-header">
+          <div>
+            <span class="drawer-eyebrow">TIME WARP // ATALHO SPACE</span>
+            <h2 class="drawer-title">TEMPO &amp; EVENTOS</h2>
+          </div>
+          <button type="button" class="icon-close" data-close-drawer aria-label="Fechar tempo">${ICONS.close}</button>
+        </div>
+        <div class="drawer-body">
+          <div class="time-readout-bar">
+            <span class="live-badge" id="time-badge">AO VIVO</span>
+            <time class="time-display" id="time-display">--/-- --:--</time>
+            <button type="button" class="cta-yellow" id="btn-time-now">AGORA</button>
+          </div>
+          <div class="warp-controls">
+            <button type="button" class="cta-dark-btn" id="btn-time-play" aria-pressed="false">▶ PLAY</button>
+            <button type="button" class="cta-dark-btn" data-step-hours="-24">-1D</button>
+            <button type="button" class="cta-dark-btn" data-step-hours="-1">-1H</button>
+            <button type="button" class="cta-dark-btn" data-step-hours="1">+1H</button>
+            <button type="button" class="cta-dark-btn" data-step-hours="24">+1D</button>
+          </div>
+          <div class="pill-strip" id="warp-pills"></div>
+          <input type="range" class="time-slider" id="time-slider" min="-24" max="24" step="0.25" value="0" aria-label="Ajustar horas" />
+          <label class="field-box">
+            <span>DATA / HORA EXATA</span>
+            <input type="datetime-local" class="datetime-input" id="datetime-input" />
+          </label>
+          <div class="section-subhead"><span>SALTOS RÁPIDOS</span></div>
+          <div class="jump-grid" id="jump-grid"></div>
+        </div>
+      </section>
+
+      <section class="ivory-dossier drawer-panel hidden" id="drawer-system" aria-label="Configurações do Sistema">
+        <div class="arc-stripe" aria-hidden="true"><span class="arc-c"></span><span class="arc-e"></span><span class="arc-y"></span><span class="arc-o"></span></div>
+        <div class="ivory-dossier-header">
+          <div>
+            <span class="ivory-eyebrow">SYS-03 // PERFIL &amp; CAMADAS</span>
+            <h2 class="ivory-title">SISTEMA &amp; GRÁFICOS</h2>
+          </div>
+          <button type="button" class="icon-close" data-close-drawer aria-label="Fechar sistema">${ICONS.close}</button>
+        </div>
+        <div class="ivory-body">
+          <div class="ivory-section">
+            <span class="ivory-section-label">QUALIDADE GRÁFICA (Q)</span>
+            <div class="tier-grid" id="tier-grid"></div>
+            <p class="tier-desc" id="tier-desc"></p>
+            <div class="telemetry-strip" aria-label="Telemetria GPU">
+              <div><strong id="tel-fps">--</strong><span>FPS</span></div>
+              <div><strong id="tel-dpr">--</strong><span>DPR</span></div>
+              <div><strong id="tel-draws">--</strong><span>DRAWS</span></div>
+              <div><strong id="tel-tris">--</strong><span>TRIS</span></div>
+            </div>
+          </div>
+
+          <div class="ivory-section">
+            <span class="ivory-section-label">TEMA VISUAL (T)</span>
+            <div class="pill-strip" id="theme-pills"></div>
+          </div>
+
+          <div class="ivory-section">
+            <span class="ivory-section-label">CAMADAS &amp; INSTRUMENTOS</span>
+            <div class="toggle-list" id="toggle-list"></div>
+          </div>
+
+          <div class="ivory-section">
+            <span class="ivory-section-label">BÚSSOLA AR (DISPOSITIVO MÓVEL)</span>
+            <button type="button" class="cta-secondary" id="btn-compass-toggle">ATIVAR BÚSSOLA AR</button>
+          </div>
+
+          <div class="ivory-section">
+            <span class="ivory-section-label">OBSERVADOR (100% LOCAL)</span>
+            <button type="button" class="cta-yellow" id="btn-geolocate">▸ USAR MINHA LOCALIZAÇÃO</button>
+            <p class="ivory-note hidden" id="geo-status"></p>
+            <div class="preset-grid" id="preset-grid"></div>
+            <form class="manual-coords" id="manual-coords-form">
+              <label class="field-box"><span>LAT</span><input type="number" step="0.01" min="-90" max="90" id="input-lat" required /></label>
+              <label class="field-box"><span>LON</span><input type="number" step="0.01" min="-180" max="180" id="input-lon" required /></label>
+              <button type="submit" class="cta-yellow">▸ APLICAR</button>
+            </form>
+            <p class="ivory-note">Sem cookies, sem armazenamento persistente e sem envio de coordenadas a servidores.</p>
+          </div>
+
+          <div class="ivory-section">
+            <span class="ivory-section-label">ATALHOS DE TECLADO</span>
+            <div class="shortcut-grid">
+              <span><kbd class="keycap">1-3</kbd> Modos</span>
+              <span><kbd class="keycap">V</kbd> Próximo modo</span>
+              <span><kbd class="keycap">/</kbd> Busca</span>
+              <span><kbd class="keycap">SPACE</kbd> Play/Pause</span>
+              <span><kbd class="keycap">Q</kbd> Qualidade</span>
+              <span><kbd class="keycap">T</kbd> Tema</span>
+              <span><kbd class="keycap">F</kbd> Aproximar</span>
+              <span><kbd class="keycap">R</kbd> Reset</span>
+              <span><kbd class="keycap">C/G/L</kbd> Camadas</span>
+              <span><kbd class="keycap">ESC</kbd> Fechar/Soltar</span>
+            </div>
           </div>
         </div>
-        <p class="credits-line">
-          Three.js (MIT) · astronomy-engine (MIT) · Catálogo estelar (CC BY-SA 4.0) · Natural Earth (domínio público) · NASA/JPL CNEOS (projeto independente) · Localização 100% local
-        </p>
+      </section>
+
+      <aside class="ivory-dossier info-card hidden" id="info-card" aria-label="Dossiê do alvo selecionado"></aside>
+
+      <nav class="command-dock hud-glass" aria-label="Comandos principais">
+        <button type="button" class="dock-tab active" data-dock="none" aria-pressed="true">${ICONS.explore}<span>EXPLORAR</span></button>
+        <button type="button" class="dock-tab" data-dock="catalog" aria-pressed="false">${ICONS.catalog}<span>CATÁLOGO</span></button>
+        <button type="button" class="dock-tab" data-dock="radar" aria-pressed="false">${ICONS.radar}<span>RADAR</span></button>
+        <button type="button" class="dock-tab" data-dock="time" aria-pressed="false">${ICONS.time}<span>TEMPO</span></button>
+        <button type="button" class="dock-tab" data-dock="system" aria-pressed="false">${ICONS.system}<span>SISTEMA</span></button>
+      </nav>
+
+      <footer class="desktop-footer-bar">
+        <span>Three.js (MIT) · astronomy-engine (MIT) · Catálogo CC BY-SA 4.0 · Natural Earth · NASA/JPL CNEOS · wrong-nebula</span>
+        <div class="footer-keys" aria-hidden="true">
+          <span class="footer-key"><kbd>1-3</kbd> Modos</span>
+          <span class="footer-key"><kbd>/</kbd> Buscar</span>
+          <span class="footer-key"><kbd>SPACE</kbd> Tempo</span>
+          <span class="footer-key"><kbd>Q</kbd> Qualidade</span>
+          <span class="footer-key"><kbd>T</kbd> Tema</span>
+          <span class="footer-key"><kbd>F</kbd> Focar</span>
+          <span class="footer-key"><kbd>ESC</kbd> Sair</span>
+        </div>
       </footer>
     `;
 
+    this.elLiveAnnouncer = this.root.querySelector('#hud-announcer')!;
     this.elSpaceFxLayer = this.root.querySelector('#space-fx-layer')!;
     this.elTransitionBanner = this.root.querySelector('#cockpit-transition')!;
     this.elSpacecraftHud = this.root.querySelector('#spacecraft-hud')!;
     this.elSurfaceCockpitHud = this.root.querySelector('#surface-cockpit-hud')!;
     this.elFlightBoresight = this.root.querySelector('#flight-boresight')!;
-    this.elFlightHint = this.root.querySelector('#flight-hint')!;
-    this.elFlightToggleBtn = this.root.querySelector('#btn-toggle-flight')!;
-    this.elThrustFwdBtn = this.root.querySelector('#btn-thrust-fwd')!;
-    this.elThrustRevBtn = this.root.querySelector('#btn-thrust-rev')!;
-    this.elBusTrk = this.root.querySelector('#bus-trk')!;
-
-    this.elElPointer = this.root.querySelector('#surface-el-pointer')!;
-    this.elGaugeElVal = this.root.querySelector('#gauge-el-val')!;
-    this.elGaugeZoomVal = this.root.querySelector('#gauge-zoom-val')!;
-    this.elGaugeSkyVal = this.root.querySelector('#gauge-sky-val')!;
-    this.elSurfaceTrk = this.root.querySelector('#surface-trk')!;
+    this.elFlightMobileBar = this.root.querySelector('#flight-mobile-bar')!;
+    this.elCompassBadge = this.root.querySelector('#compass-badge')!;
 
     this.elReticle = this.root.querySelector('#target-reticle')!;
     this.elReticleName = this.root.querySelector('#reticle-name')!;
     this.elReticleMeta = this.root.querySelector('#reticle-meta')!;
 
-    this.elLocationBtn = this.root.querySelector('#btn-location')!;
-    this.elLocationLabel = this.root.querySelector('#location-label')!;
-    this.elLocationCoords = this.root.querySelector('#location-coords')!;
+    this.elTopLed = this.root.querySelector('#top-live-led')!;
     this.elTopClock = this.root.querySelector('#top-clock')!;
-    this.elTopDate = this.root.querySelector('#top-date')!;
-    this.elTopLiveLed = this.root.querySelector('#top-live-led')!;
-
-    this.elTapeMode = this.root.querySelector('#tape-mode')!;
-    this.elTapeCell1 = this.root.querySelector('#tape-cell-1')!;
-    this.elTapeCell2 = this.root.querySelector('#tape-cell-2')!;
-    this.elTapeStatus = this.root.querySelector('#tape-status')!;
+    this.elMobileModeBtn = this.root.querySelector('#btn-mobile-mode')!;
+    this.elQualityPill = this.root.querySelector('#btn-quality-pill')!;
+    this.elTopSearchBtn = this.root.querySelector('#btn-top-search')!;
 
     this.elModeOrbitBtn = this.root.querySelector('#btn-mode-orbit')!;
+    this.elModeSolarBtn = this.root.querySelector('#btn-mode-solar')!;
     this.elModeSurfaceBtn = this.root.querySelector('#btn-mode-surface')!;
-    this.elConstBtn = this.root.querySelector('#btn-constellations')!;
-    this.elGridBtn = this.root.querySelector('#btn-grid')!;
-    this.elLabelsBtn = this.root.querySelector('#btn-labels')!;
-    this.elAstBtn = this.root.querySelector('#btn-asteroids')!;
-    this.elAstBadge = this.root.querySelector('#ast-badge')!;
-    this.elIssBtn = this.root.querySelector('#btn-iss')!;
-    this.elIssDot = this.root.querySelector('#iss-dot')!;
-    this.elFxBtn = this.root.querySelector('#btn-fx')!;
-    this.elCockpitBtn = this.root.querySelector('#btn-cockpit')!;
-    this.elThemeBtn = this.root.querySelector('#btn-theme')!;
-    this.elThemeLabel = this.root.querySelector('#theme-label')!;
+    this.elModeFlightBtn = this.root.querySelector('#btn-mode-flight')!;
 
-    this.elLocationDrawer = this.root.querySelector('#drawer-location')!;
+    this.elLeftRail = this.root.querySelector('#left-mission-rail')!;
+    this.elSkyStatusBody = this.root.querySelector('#sky-status-body')!;
+    this.elVisiblePlanetsBody = this.root.querySelector('#visible-planets-body')!;
+
+    this.elCatalogDrawer = this.root.querySelector('#drawer-catalog')!;
+    this.elCatalogInput = this.root.querySelector('#catalog-search')!;
+    this.elCatalogFilters = this.root.querySelector('#catalog-filters')!;
+    this.elCatalogList = this.root.querySelector('#catalog-list')!;
+
+    this.elRadarDrawer = this.root.querySelector('#drawer-radar')!;
+    this.elRadarCanvas = this.root.querySelector('#polar-radar-canvas')!;
+    this.elRadarIssWrap = this.root.querySelector('#radar-iss-track')!;
+    this.elRadarIssMetrics = this.root.querySelector('#radar-iss-metrics')!;
+    this.elRadarNeoFilters = this.root.querySelector('#radar-neo-filters')!;
+    this.elRadarNeoTable = this.root.querySelector('#radar-neo-table')!;
+    this.elRadarEphTable = this.root.querySelector('#radar-eph-table')!;
+
+    this.elTimeDrawer = this.root.querySelector('#drawer-time')!;
+    this.elTimeBadge = this.root.querySelector('#time-badge')!;
+    this.elTimeDisplay = this.root.querySelector('#time-display')!;
+    this.elPlayBtn = this.root.querySelector('#btn-time-play')!;
+    this.elWarpPills = this.root.querySelector('#warp-pills')!;
+    this.elTimeSlider = this.root.querySelector('#time-slider')!;
+    this.elDatetimeInput = this.root.querySelector('#datetime-input')!;
+    this.elJumpGrid = this.root.querySelector('#jump-grid')!;
+
+    this.elSystemDrawer = this.root.querySelector('#drawer-system')!;
+    this.elTierGrid = this.root.querySelector('#tier-grid')!;
+    this.elTierDesc = this.root.querySelector('#tier-desc')!;
+    this.elTelFps = this.root.querySelector('#tel-fps')!;
+    this.elTelDpr = this.root.querySelector('#tel-dpr')!;
+    this.elTelDraws = this.root.querySelector('#tel-draws')!;
+    this.elTelTris = this.root.querySelector('#tel-tris')!;
+    this.elThemePills = this.root.querySelector('#theme-pills')!;
+    this.elToggleList = this.root.querySelector('#toggle-list')!;
+    this.elCompassBtn = this.root.querySelector('#btn-compass-toggle')!;
     this.elGeoStatus = this.root.querySelector('#geo-status')!;
-    this.elIssDrawer = this.root.querySelector('#drawer-iss')!;
-    this.elIssContent = this.root.querySelector('#iss-content')!;
-    this.elAsteroidsDrawer = this.root.querySelector('#drawer-asteroids')!;
-    this.elAsteroidsContent = this.root.querySelector('#asteroids-content')!;
+    this.elInputLat = this.root.querySelector('#input-lat')!;
+    this.elInputLon = this.root.querySelector('#input-lon')!;
+
     this.elInfoCard = this.root.querySelector('#info-card')!;
 
-    this.elTimeDisplay = this.root.querySelector('#time-display')!;
-    this.elTimeOffset = this.root.querySelector('#time-offset')!;
-    this.elLiveBadge = this.root.querySelector('#live-badge')!;
-    this.elLiveBadgeText = this.root.querySelector('#live-badge-text')!;
-    this.elSlider = this.root.querySelector('#time-slider')!;
+    this.bindEvents();
+  }
 
-    this.elLocationBtn.addEventListener('click', () => this.callbacks.onToggleDrawer('location'));
-    this.elIssBtn.addEventListener('click', () => this.callbacks.onToggleDrawer('iss'));
-    this.elAstBtn.addEventListener('click', () => this.callbacks.onToggleDrawer('asteroids'));
-
-    this.elModeOrbitBtn.addEventListener('click', () => this.callbacks.onSetCameraMode('orbit'));
-    this.elModeSurfaceBtn.addEventListener('click', () => this.callbacks.onSetCameraMode('surface'));
-    this.elConstBtn.addEventListener('click', () => this.callbacks.onToggleConstellations());
-    this.elGridBtn.addEventListener('click', () => this.callbacks.onToggleGrid());
-    this.elLabelsBtn.addEventListener('click', () => this.callbacks.onToggleLabels());
-    this.elFxBtn.addEventListener('click', () => this.callbacks.onToggleSpaceFx());
-    this.elCockpitBtn.addEventListener('click', () => this.callbacks.onToggleCockpit());
-    this.elThemeBtn.addEventListener('click', () => this.callbacks.onToggleTheme());
-    this.elFlightToggleBtn.addEventListener('click', () => this.callbacks.onToggleFreeFlight());
-
-    const bindThrustHold = (btn: HTMLButtonElement, dir: number): void => {
-      btn.addEventListener('pointerdown', (e) => {
-        e.preventDefault();
-        this.callbacks.onThrustHold(dir);
+  private bindEvents(): void {
+    // Dock tabs
+    this.root.querySelectorAll<HTMLButtonElement>('[data-dock]').forEach((btn) => {
+      const dock = btn.dataset.dock as ActiveDrawer;
+      this.elDockTabs.set(dock, btn);
+      btn.addEventListener('click', () => {
+        if (dock === 'none') {
+          this.cb.onCloseDrawer();
+        } else {
+          this.cb.onToggleDrawer(dock);
+        }
       });
-      const release = () => this.callbacks.onThrustHold(0);
-      btn.addEventListener('pointerup', release);
-      btn.addEventListener('pointercancel', release);
-      btn.addEventListener('pointerleave', release);
-    };
-    bindThrustHold(this.elThrustFwdBtn, 1);
-    bindThrustHold(this.elThrustRevBtn, -1);
-
-    this.root.querySelector('#btn-reset-view')!.addEventListener('click', () => this.callbacks.onResetView());
-    this.root.querySelector('#btn-now')!.addEventListener('click', () => this.callbacks.onResetNow());
-    this.root.querySelector('#btn-geolocate')!.addEventListener('click', () => this.callbacks.onRequestGeolocation());
-    this.root.querySelector('#btn-refresh-iss')!.addEventListener('click', () => this.callbacks.onRefreshIss());
+    });
 
     this.root.querySelectorAll('[data-close-drawer]').forEach((btn) => {
-      btn.addEventListener('click', () => this.callbacks.onCloseDrawer());
+      btn.addEventListener('click', () => this.cb.onCloseDrawer());
     });
 
-    this.elSlider.addEventListener('input', () => {
-      this.callbacks.onSetSliderHours(Number(this.elSlider.value));
+    // Top bar
+    this.elMobileModeBtn.addEventListener('click', () => {
+      const curr = this.lastState?.cameraMode ?? 'orbit';
+      const next: CameraMode =
+        curr === 'orbit' ? 'solar' : curr === 'solar' ? 'surface' : 'orbit';
+      this.cb.onSetCameraMode(next);
     });
 
-    this.root.querySelectorAll<HTMLButtonElement>('[data-delta]').forEach((btn) => {
+    this.elTopSearchBtn.addEventListener('click', () => {
+      this.cb.onToggleDrawer('catalog');
+      window.setTimeout(() => this.elCatalogInput.focus(), 60);
+    });
+
+    this.elQualityPill.addEventListener('click', () => {
+      const curr = this.lastState?.quality ?? 'medium';
+      const next: GraphicsTier =
+        curr === 'low' ? 'medium' : curr === 'medium' ? 'high' : 'low';
+      this.cb.onSetQuality(next);
+    });
+
+    // Desktop mode nav
+    this.elModeOrbitBtn.addEventListener('click', () => this.cb.onSetCameraMode('orbit'));
+    this.elModeSolarBtn.addEventListener('click', () => this.cb.onSetCameraMode('solar'));
+    this.elModeSurfaceBtn.addEventListener('click', () => this.cb.onSetCameraMode('surface'));
+    this.elModeFlightBtn.addEventListener('click', () => this.cb.onToggleFreeFlight());
+
+    // Flight controls
+    const fwd = this.root.querySelector<HTMLButtonElement>('#btn-thrust-fwd')!;
+    const rev = this.root.querySelector<HTMLButtonElement>('#btn-thrust-rev')!;
+    const bindHold = (btn: HTMLButtonElement, dir: number) => {
+      btn.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        this.cb.onThrustHold(dir);
+      });
+      const stop = () => this.cb.onThrustHold(0);
+      btn.addEventListener('pointerup', stop);
+      btn.addEventListener('pointercancel', stop);
+      btn.addEventListener('pointerleave', stop);
+    };
+    bindHold(fwd, 1);
+    bindHold(rev, -1);
+    this.root.querySelector('#btn-exit-flight')!.addEventListener('click', () => this.cb.onToggleFreeFlight());
+
+    // Catalog search & categories
+    this.elCatalogInput.addEventListener('input', () => {
+      this.catalogQuery = this.elCatalogInput.value.trim().toLowerCase();
+      if (this.lastState) this.renderCatalog(this.lastState);
+    });
+
+    const catDefs: Array<{ id: CatalogCategory; label: string }> = [
+      { id: 'all', label: 'TODOS' },
+      { id: 'planets', label: 'PLANETAS' },
+      { id: 'neos', label: 'NEOS' },
+      { id: 'deepsky', label: 'PROFUNDO' },
+      { id: 'stars', label: 'ESTRELAS' },
+      { id: 'craft', label: 'NAVES' },
+    ];
+    for (const c of catDefs) {
+      const btn = el('button', 'filter-pill', c.label);
+      btn.type = 'button';
+      btn.dataset.cat = c.id;
       btn.addEventListener('click', () => {
-        const delta = Number(btn.dataset.delta || '0');
-        this.callbacks.onTimeOffsetHours(delta);
+        this.catalogCategory = c.id;
+        if (this.lastState) this.renderCatalog(this.lastState);
+      });
+      this.elCatalogFilters.appendChild(btn);
+    }
+
+    // Radar click hit-testing
+    this.elRadarCanvas.addEventListener('click', (e) => {
+      const rect = this.elRadarCanvas.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const y = e.clientY - rect.top;
+      let best: RadarHit | null = null;
+      let bestDist = Infinity;
+      for (const hit of this.radarHits) {
+        const d = Math.hypot(x - hit.x, y - hit.y);
+        if (d <= hit.radius && d < bestDist) {
+          best = hit;
+          bestDist = d;
+        }
+      }
+      if (best) {
+        if (best.kind === 'asteroid') {
+          this.cb.onFocusAsteroid(best.id.replace('asteroid:', ''));
+        } else {
+          this.cb.onSelectCatalogTarget(best.id, best.kind);
+        }
+      }
+    });
+
+    this.root.querySelector('#btn-radar-refresh-iss')!.addEventListener('click', () => this.cb.onRefreshIss());
+
+    const neoDefs: Array<{ id: NeoFilter; label: string }> = [
+      { id: 'all', label: 'TODOS' },
+      { id: 'pha', label: 'PHA' },
+      { id: 'visible', label: 'VISÍVEIS' },
+    ];
+    for (const nf of neoDefs) {
+      const btn = el('button', 'filter-pill', nf.label);
+      btn.type = 'button';
+      btn.dataset.neoFilter = nf.id;
+      btn.addEventListener('click', () => {
+        this.neoFilter = nf.id;
+        if (this.lastState) this.renderRadar(this.lastState);
+      });
+      this.elRadarNeoFilters.appendChild(btn);
+    }
+
+    // Time Warp controls
+    this.elPlayBtn.addEventListener('click', () => this.cb.onTogglePlayPause());
+    this.root.querySelector('#btn-time-now')!.addEventListener('click', () => this.cb.onResetNow());
+    this.root.querySelectorAll<HTMLButtonElement>('[data-step-hours]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.cb.onTimeOffsetHours(Number(btn.dataset.stepHours || '0'));
       });
     });
+    for (const r of TIME_WARP_RATES) {
+      const btn = el('button', 'filter-pill', r.label);
+      btn.type = 'button';
+      btn.dataset.rate = String(r.multiplier);
+      btn.addEventListener('click', () => this.cb.onSetTimeWarpRate(r.multiplier));
+      this.elWarpPills.appendChild(btn);
+    }
+    this.elTimeSlider.addEventListener('input', () => {
+      this.cb.onSetSliderHours(Number(this.elTimeSlider.value));
+    });
+    this.elDatetimeInput.addEventListener('change', () => {
+      if (!this.elDatetimeInput.value) return;
+      const parsed = new Date(this.elDatetimeInput.value);
+      if (Number.isFinite(parsed.getTime())) {
+        this.cb.onJumpToDate(parsed);
+      }
+    });
+
+    // System Dossier: Quality Tiers
+    const tiers: GraphicsTier[] = ['low', 'medium', 'high'];
+    for (const t of tiers) {
+      const prof = GRAPHICS_PROFILES[t];
+      const btn = el('button', 'tier-btn');
+      btn.type = 'button';
+      btn.dataset.tier = t;
+      btn.append(el('strong', undefined, prof.shortLabel), el('span', undefined, prof.targetFps === 0 ? 'ON-DEMAND' : `${prof.targetFps} FPS`));
+      btn.addEventListener('click', () => this.cb.onSetQuality(t));
+      this.elTierGrid.appendChild(btn);
+    }
+
+    // System Dossier: Themes
+    const themes: Array<{ id: HudTheme; label: string }> = [
+      { id: 'dark', label: 'ARC DARK' },
+      { id: 'light', label: 'PAPER LIGHT' },
+      { id: 'night', label: 'RED NIGHT' },
+    ];
+    for (const th of themes) {
+      const btn = el('button', 'filter-pill', th.label);
+      btn.type = 'button';
+      btn.dataset.themeOpt = th.id;
+      btn.addEventListener('click', () => this.cb.onSetTheme(th.id));
+      this.elThemePills.appendChild(btn);
+    }
+
+    // Compass & Geolocation
+    this.elCompassBtn.addEventListener('click', () => this.cb.onToggleCompass());
+    this.root.querySelector('#btn-geolocate')!.addEventListener('click', () => this.cb.onRequestGeolocation());
 
     const presetGrid = this.root.querySelector('#preset-grid')!;
     for (const city of PRESET_CITIES) {
-      const btn = document.createElement('button');
+      const btn = el('button', 'city-chip', city.name);
       btn.type = 'button';
-      btn.className = 'city-chip';
-      btn.textContent = city.name;
       btn.addEventListener('click', () => {
-        this.callbacks.onSelectLocation({ ...city });
-        this.callbacks.onCloseDrawer();
+        this.cb.onSelectLocation({ ...city });
+        this.announce(`Localização definida: ${city.name}`);
       });
       presetGrid.appendChild(btn);
     }
@@ -618,698 +844,675 @@ export class SkyHud {
     const form = this.root.querySelector<HTMLFormElement>('#manual-coords-form')!;
     form.addEventListener('submit', (e) => {
       e.preventDefault();
-      const lat = Number((this.root.querySelector('#input-lat') as HTMLInputElement).value);
-      const lon = Number((this.root.querySelector('#input-lon') as HTMLInputElement).value);
+      const lat = Number(this.elInputLat.value);
+      const lon = Number(this.elInputLon.value);
       if (Number.isFinite(lat) && Number.isFinite(lon)) {
-        this.callbacks.onSelectLocation({
+        this.cb.onSelectLocation({
           name: `${lat.toFixed(2)}, ${lon.toFixed(2)}`,
           lat: Math.max(-90, Math.min(90, lat)),
           lon: Math.max(-180, Math.min(180, lon)),
           elevation: 0,
         });
-        this.callbacks.onCloseDrawer();
       }
     });
+  }
+
+  public announce(message: string): void {
+    this.elLiveAnnouncer.textContent = '';
+    window.setTimeout(() => {
+      this.elLiveAnnouncer.textContent = message;
+    }, 10);
+  }
+
+  public focusCatalogSearch(): void {
+    this.elCatalogInput.focus();
   }
 
   private startSpaceFxLoop(): void {
     if (this.reducedMotion) return;
-
-    const scheduleMeteor = (delayMs: number): void => {
+    const classes = ['m-a', 'm-b', 'm-c'];
+    const scheduleMeteor = (ms: number) => {
       if (this.meteorTimer !== null) window.clearTimeout(this.meteorTimer);
       this.meteorTimer = window.setTimeout(() => {
         if (this.fxEnabled && !document.hidden) {
-          this.spawnShootingStar();
+          const m = el('div', `fx-meteor ${classes[Math.floor(Math.random() * classes.length)]}`);
+          m.addEventListener('animationend', () => m.remove(), { once: true });
+          window.setTimeout(() => m.remove(), 1400);
+          this.elSpaceFxLayer.appendChild(m);
         }
-        scheduleMeteor(4200 + Math.random() * 3800);
-      }, delayMs);
+        scheduleMeteor(4800 + Math.random() * 4200);
+      }, ms);
     };
-
-    const scheduleSupernova = (delayMs: number): void => {
-      if (this.supernovaTimer !== null) window.clearTimeout(this.supernovaTimer);
-      this.supernovaTimer = window.setTimeout(() => {
+    const scheduleNova = (ms: number) => {
+      if (this.novaTimer !== null) window.clearTimeout(this.novaTimer);
+      this.novaTimer = window.setTimeout(() => {
         if (this.fxEnabled && !document.hidden) {
-          this.spawnSupernova();
+          const side = Math.random() > 0.5 ? 'n-left' : 'n-right';
+          const n = el('div', `fx-supernova ${side}`);
+          n.innerHTML = `<svg viewBox="0 0 56 56" width="56" height="56" fill="none"><circle cx="28" cy="28" r="18" stroke="#00B4D8" stroke-width="1.2"/><path d="M28 6V50M6 28H50" stroke="#EAE6DC" stroke-width="1.2"/><circle cx="28" cy="28" r="3" fill="#FFC400"/></svg>`;
+          n.addEventListener('animationend', () => n.remove(), { once: true });
+          window.setTimeout(() => n.remove(), 3400);
+          this.elSpaceFxLayer.appendChild(n);
         }
-        scheduleSupernova(13_000 + Math.random() * 9000);
-      }, delayMs);
+        scheduleNova(14_000 + Math.random() * 8000);
+      }, ms);
     };
-
-    scheduleMeteor(1800);
-    scheduleSupernova(3200);
+    scheduleMeteor(2200);
+    scheduleNova(4500);
   }
 
-  private spawnShootingStar(): void {
-    const meteor = createEl('div', 'fx-meteor');
-    const fromRight = Math.random() > 0.5;
-    const startX = fromRight ? 58 + Math.random() * 32 : 8 + Math.random() * 32;
-    const startY = 8 + Math.random() * 36;
-    const angle = fromRight ? 132 + Math.random() * 24 : 24 + Math.random() * 24;
-    const dist = 160 + Math.random() * 140;
-
-    meteor.style.left = `${startX.toFixed(1)}%`;
-    meteor.style.top = `${startY.toFixed(1)}%`;
-    meteor.style.setProperty('--fx-angle', `${angle.toFixed(1)}deg`);
-    meteor.style.setProperty('--fx-dist', `${Math.round(dist)}px`);
-
-    const remove = () => meteor.remove();
-    meteor.addEventListener('animationend', remove, { once: true });
-    window.setTimeout(remove, 1600);
-    this.elSpaceFxLayer.appendChild(meteor);
-  }
-
-  private spawnSupernova(): void {
-    const nova = createEl('div', 'fx-supernova');
-    // Place away from center globe silhouette
-    const leftSide = Math.random() > 0.5;
-    const xPct = leftSide ? 8 + Math.random() * 18 : 74 + Math.random() * 18;
-    const yPct = 16 + Math.random() * 62;
-    nova.style.left = `${xPct.toFixed(1)}%`;
-    nova.style.top = `${yPct.toFixed(1)}%`;
-    nova.innerHTML = `<svg viewBox="0 0 64 64" width="64" height="64" fill="none" aria-hidden="true">
-      <circle class="nova-ring" cx="32" cy="32" r="22" stroke="#1FC8D4" stroke-width="1.2"/>
-      <path d="M32 6V58M6 32H58" stroke="#EAE6DC" stroke-width="1.2"/>
-      <path d="M22 22L42 42M42 22L22 42" stroke="#E8B024" stroke-width="1"/>
-      <circle cx="32" cy="32" r="3" fill="#EAE6DC"/>
-    </svg>`;
-
-    const remove = () => nova.remove();
-    nova.addEventListener('animationend', remove, { once: true });
-    window.setTimeout(remove, 3600);
-    this.elSpaceFxLayer.appendChild(nova);
-  }
-
-  private triggerModeTransition(nextMode: CameraMode): void {
+  private triggerModeTransition(mode: CameraMode): void {
     if (this.reducedMotion) return;
-    this.elTransitionBanner.textContent =
-      nextMode === 'surface'
-        ? 'REENTRADA ATMO // COCKPIT DE SUPERFÍCIE ONLINE'
-        : 'ASCENSÃO ORBITAL // MODO NAVE ESPACIAL ATIVO';
+    const msg =
+      mode === 'solar'
+        ? 'MODO SOLAR // ORRERY HELIOCÊNTRICO ATIVO'
+        : mode === 'surface'
+          ? 'MODO SUPERFÍCIE // CÉU 360° ATIVO'
+          : 'MODO ÓRBITA // NAVE ESPACIAL ATIVA';
+    this.elTransitionBanner.textContent = msg;
     this.elTransitionBanner.classList.remove('hidden', 'active');
     void this.elTransitionBanner.offsetWidth;
     this.elTransitionBanner.classList.add('active');
-
-    if (this.transitionTimer !== null) {
-      window.clearTimeout(this.transitionTimer);
-    }
+    if (this.transitionTimer !== null) window.clearTimeout(this.transitionTimer);
     this.transitionTimer = window.setTimeout(() => {
       this.elTransitionBanner.classList.add('hidden');
       this.elTransitionBanner.classList.remove('active');
-    }, 820);
+    }, 900);
   }
 
-  /** Lightweight 1s DOM clock refresh without triggering 3D WebGL renders. */
   public updateClockOnly(date: Date, isLive: boolean): void {
     this.elTopClock.textContent = date.toLocaleTimeString('pt-BR', {
       hour: '2-digit',
       minute: '2-digit',
-      second: '2-digit',
     });
-    this.elTopDate.textContent = date.toLocaleDateString('pt-BR', {
-      day: '2-digit',
-      month: '2-digit',
-    });
-    this.elTopLiveLed.classList.toggle('live', isLive);
-
+    this.elTopLed.classList.toggle('live', isLive);
     this.elTimeDisplay.textContent = date.toLocaleString('pt-BR', {
       day: '2-digit',
       month: '2-digit',
-      year: 'numeric',
       hour: '2-digit',
       minute: '2-digit',
       second: '2-digit',
     });
-    this.elTimeOffset.textContent = formatDeltaOffset(date, isLive);
-    this.elLiveBadge.classList.toggle('live', isLive);
-    this.elLiveBadgeText.textContent = isLive ? 'AO VIVO' : 'SIMULAÇÃO';
+    this.elTimeBadge.classList.toggle('live', isLive);
+    this.elTimeBadge.textContent = isLive ? 'AO VIVO' : 'SIMULAÇÃO';
+  }
+
+  public updateTelemetryOnly(tel: RenderTelemetry): void {
+    this.elTelFps.textContent = tel.fps > 0 ? String(Math.round(tel.fps)) : 'IDLE';
+    this.elTelDpr.textContent = tel.dpr.toFixed(2);
+    this.elTelDraws.textContent = String(tel.drawCalls);
+    this.elTelTris.textContent =
+      tel.triangles >= 1000 ? `${(tel.triangles / 1000).toFixed(1)}k` : String(tel.triangles);
   }
 
   public update(state: HudState): void {
+    this.lastState = state;
     if (state.cameraMode !== this.lastCameraMode) {
       this.lastCameraMode = state.cameraMode;
       this.triggerModeTransition(state.cameraMode);
+      this.announce(`Modo ${modeLabel(state.cameraMode)}`);
     }
 
     this.fxEnabled = state.showSpaceFx;
     this.elSpaceFxLayer.classList.toggle('hidden', !state.showSpaceFx);
-    if (!state.showSpaceFx) {
-      this.elSpaceFxLayer.replaceChildren();
-    }
-
-    this.elLocationLabel.textContent = state.location.name;
-    this.elLocationCoords.textContent = `${formatCoordLat(state.location.lat)} / ${formatCoordLon(state.location.lon)}`;
-
-    const isOrbit = state.cameraMode === 'orbit';
-    const isFreeFlight = isOrbit && state.flightCamera.freeFlight;
-
-    this.elSpacecraftHud.classList.toggle('hidden', !isOrbit);
-    this.elSurfaceCockpitHud.classList.toggle('hidden', isOrbit || !state.showCockpit);
-    this.elFlightBoresight.classList.toggle('hidden', !isFreeFlight);
-    this.elFlightToggleBtn.classList.toggle('active', isFreeFlight);
-    this.elFlightToggleBtn.textContent = isFreeFlight ? 'ÓRBITA FIXA' : 'VOO LIVRE';
-    this.elFlightHint.textContent = isFreeFlight
-      ? 'VOO LIVRE ATIVO · WASD VOAR · MOUSE MIRAR · Q/E ALT · SHIFT BOOST · ESC SOLTAR MOUSE'
-      : 'WASD VOAR · Q/E ALT · SHIFT BOOST · ARRASTE GIRAR · R ÓRBITA';
-
-    this.elModeOrbitBtn.classList.toggle('active', isOrbit);
-    this.elModeOrbitBtn.setAttribute('aria-pressed', String(isOrbit));
-    this.elModeSurfaceBtn.classList.toggle('active', !isOrbit);
-    this.elModeSurfaceBtn.setAttribute('aria-pressed', String(!isOrbit));
-
-    this.elConstBtn.classList.toggle('active', state.showConstellations);
-    this.elConstBtn.setAttribute('aria-pressed', String(state.showConstellations));
-    this.elGridBtn.classList.toggle('active', state.showGrid);
-    this.elGridBtn.setAttribute('aria-pressed', String(state.showGrid));
-    this.elLabelsBtn.classList.toggle('active', state.showLabels);
-    this.elLabelsBtn.setAttribute('aria-pressed', String(state.showLabels));
-    this.elFxBtn.classList.toggle('active', state.showSpaceFx);
-    this.elFxBtn.setAttribute('aria-pressed', String(state.showSpaceFx));
-
-    this.elCockpitBtn.classList.toggle('hidden', isOrbit && !isFreeFlight);
-    this.elCockpitBtn.classList.toggle('active', state.showCockpit);
-    this.elCockpitBtn.setAttribute('aria-pressed', String(state.showCockpit));
-
-    const isLight = state.theme === 'light';
-    this.elThemeBtn.classList.toggle('active', isLight);
-    this.elThemeBtn.setAttribute('aria-pressed', String(isLight));
-    this.elThemeLabel.textContent = isLight ? 'ESCURO' : 'CLARO';
-
-    this.elLocationBtn.classList.toggle('active', state.activeDrawer === 'location');
-    this.elIssBtn.classList.toggle('active', state.activeDrawer === 'iss');
-    this.elAstBtn.classList.toggle('active', state.activeDrawer === 'asteroids');
-
-    this.elLocationDrawer.classList.toggle('hidden', state.activeDrawer !== 'location');
-    this.elIssDrawer.classList.toggle('hidden', state.activeDrawer !== 'iss');
-    this.elAsteroidsDrawer.classList.toggle('hidden', state.activeDrawer !== 'asteroids');
-
-    this.elIssDot.dataset.status = state.issFeed.status;
-    this.elAstBadge.textContent = String(state.asteroids.count);
-
-    // Update top flight/attitude tape
-    if (isOrbit) {
-      if (isFreeFlight) {
-        const p = state.flightCamera.pos;
-        const distFromCenter = Math.hypot(p.x, p.y, p.z);
-        const altKm = Math.max(200, Math.round(((distFromCenter - 10) / 10) * 6371));
-        const velUnits = Math.hypot(
-          state.flightCamera.vel.x,
-          state.flightCamera.vel.y,
-          state.flightCamera.vel.z,
-        );
-        this.elTapeMode.textContent = 'VOO LIVRE';
-        this.elTapeCell1.textContent = `VEL ${(velUnits * 12).toFixed(0)} KM/S`;
-        this.elTapeCell2.textContent = `ALT ${altKm.toLocaleString('pt-BR')} KM`;
-      } else {
-        const approxAltKm = Math.max(
-          350,
-          Math.round(((state.orbitCamera.distance - 10) / 10) * 6371),
-        );
-        this.elTapeMode.textContent = 'ORB-DECK';
-        this.elTapeCell1.textContent = `SUB ${formatCoordLat(state.orbitCamera.latDeg)} ${formatCoordLon(state.orbitCamera.lonDeg)}`;
-        this.elTapeCell2.textContent = `ALT ${approxAltKm.toLocaleString('pt-BR')} KM`;
-      }
-    } else {
-      const az = Math.round(state.surfaceCamera.azimuthDeg);
-      const alt = Math.round(state.surfaceCamera.altitudeDeg);
-      const fov = Math.round(state.surfaceCamera.fovDeg);
-      this.elTapeMode.textContent = 'LANDER-01';
-      this.elTapeCell1.textContent = `HDG ${String(az).padStart(3, '0')}° ${azimuthToCardinal(az)}`;
-      this.elTapeCell2.textContent = `EL ${alt}° · FOV ${fov}°`;
-
-      // Update Surface Cockpit live gauges
-      const elNorm = Math.max(0, Math.min(1, (90 - state.surfaceCamera.altitudeDeg) / 100));
-      this.elElPointer.style.top = `${Math.round(elNorm * 100)}%`;
-      this.elGaugeElVal.textContent = `${alt >= 0 ? '+' : ''}${alt}°`;
-      const zoomFactor = 65 / Math.max(20, state.surfaceCamera.fovDeg);
-      this.elGaugeZoomVal.textContent = `${zoomFactor.toFixed(1)}×`;
-      this.elGaugeSkyVal.textContent =
-        state.sunAltitudeDeg > 5
-          ? 'DIURNO'
-          : state.sunAltitudeDeg > -6
-            ? 'CREPÚSCULO'
-            : 'NOITE';
-    }
-
-    const locked = state.selectedTarget !== null;
-    this.elTapeStatus.textContent = locked ? 'TRK: LOCKED' : 'TRK: STBY';
-    this.elTapeStatus.classList.toggle('locked', locked);
-    const shortTargetName = locked
-      ? state.selectedTarget!.name.replace(/\s*\(exemplo offline\)\s*/i, '').toUpperCase().slice(0, 18)
-      : '';
-    this.elBusTrk.textContent = locked ? `TRK: ${shortTargetName}` : 'TRK: STANDBY';
-    this.elBusTrk.classList.toggle('locked', locked);
-    this.elSurfaceTrk.textContent = locked ? `ALVO: ${shortTargetName}` : 'ALVO: VARREDURA';
-    this.elSurfaceTrk.classList.toggle('locked', locked);
-
-    const inputLat = this.root.querySelector('#input-lat') as HTMLInputElement;
-    const inputLon = this.root.querySelector('#input-lon') as HTMLInputElement;
-    if (document.activeElement !== inputLat && document.activeElement !== inputLon) {
-      inputLat.value = state.location.lat.toFixed(2);
-      inputLon.value = state.location.lon.toFixed(2);
-    }
-
-    this.elGeoStatus.textContent = state.geoStatus || '';
-    this.elGeoStatus.classList.toggle('hidden', !state.geoStatus);
+    if (!state.showSpaceFx) this.elSpaceFxLayer.replaceChildren();
 
     this.updateClockOnly(state.date, state.isLive);
-    this.elSlider.value = String(state.sliderHours);
+    this.updateTelemetryOnly(state.telemetry);
 
-    this.renderReticle(state.selectedTarget);
-    this.renderIssDrawer(state.issFeed, state.issLook);
-    this.renderAsteroidsDrawer(state.asteroids, state.asteroidPositions, state.showAsteroids);
-    this.renderInfoCard(state.selectedTarget, state.cameraMode);
-  }
+    // Top controls
+    const isOrbit = state.cameraMode === 'orbit';
+    const isSolar = state.cameraMode === 'solar';
+    const isSurface = state.cameraMode === 'surface';
+    const isFreeFlight = isOrbit && state.flightCamera.freeFlight;
 
-  private renderReticle(target: HitTarget | null): void {
-    if (!target) {
+    this.elMobileModeBtn.textContent = modeLabel(state.cameraMode);
+    this.elQualityPill.textContent = qualityShort(state.quality);
+    this.elQualityPill.dataset.tier = state.quality;
+
+    this.elModeOrbitBtn.classList.toggle('active', isOrbit && !isFreeFlight);
+    this.elModeOrbitBtn.setAttribute('aria-pressed', String(isOrbit && !isFreeFlight));
+    this.elModeSolarBtn.classList.toggle('active', isSolar);
+    this.elModeSolarBtn.setAttribute('aria-pressed', String(isSolar));
+    this.elModeSurfaceBtn.classList.toggle('active', isSurface);
+    this.elModeSurfaceBtn.setAttribute('aria-pressed', String(isSurface));
+    this.elModeFlightBtn.classList.toggle('active', isFreeFlight);
+    this.elModeFlightBtn.setAttribute('aria-pressed', String(isFreeFlight));
+
+    this.elSpacecraftHud.classList.toggle('hidden', !isOrbit);
+    this.elFlightBoresight.classList.toggle('hidden', !isFreeFlight);
+    this.elFlightMobileBar.classList.toggle('hidden', !isFreeFlight);
+    this.elSurfaceCockpitHud.classList.toggle('hidden', !isSurface || !state.showCockpit);
+    this.elCompassBadge.classList.toggle('hidden', !(isSurface && state.compassActive));
+
+    // Left Mission Rail (hide when catalog/radar drawer open on smaller desktop if needed)
+    this.elLeftRail.classList.toggle('hidden', state.activeDrawer === 'radar');
+
+    // Dock tabs & Drawer visibility
+    for (const [dock, btn] of this.elDockTabs.entries()) {
+      const active = state.activeDrawer === dock;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    }
+
+    this.elCatalogDrawer.classList.toggle('hidden', state.activeDrawer !== 'catalog');
+    this.elRadarDrawer.classList.toggle('hidden', state.activeDrawer !== 'radar');
+    this.elTimeDrawer.classList.toggle('hidden', state.activeDrawer !== 'time');
+    this.elSystemDrawer.classList.toggle('hidden', state.activeDrawer !== 'system');
+
+    // Target Reticle
+    const target = state.selectedTarget;
+    if (target && target.x >= 0 && target.y >= 0 && target.x <= window.innerWidth && target.y <= window.innerHeight) {
+      this.elReticle.classList.remove('hidden');
+      this.elReticle.dataset.kind = target.kind;
+      this.elReticle.classList.toggle('flip-left', target.x > window.innerWidth - 190);
+      this.elReticle.style.transform = `translate3d(${Math.round(target.x)}px, ${Math.round(target.y)}px, 0)`;
+      this.elReticleName.textContent = target.name.toUpperCase();
+      this.elReticleMeta.textContent =
+        isSolar && target.distanceKm !== undefined
+          ? `${(target.distanceKm / 1e6).toFixed(1)}M KM`
+          : `ALT ${Math.round(target.altitude)}° · AZ ${Math.round(target.azimuth)}°`;
+    } else {
       this.elReticle.classList.add('hidden');
-      return;
     }
 
-    this.elReticle.classList.remove('hidden');
-    this.elReticle.dataset.kind = target.kind;
-    this.elReticle.dataset.hazardous = target.hazardous ? 'true' : 'false';
-    this.elReticle.style.transform = `translate3d(${Math.round(target.x)}px, ${Math.round(target.y)}px, 0)`;
+    // Throttled refresh of heavy left-rail ephemeris (~1.5s)
+    const now = performance.now();
+    if (now - this.lastSlowRefreshMs > 1500 || this.elSkyStatusBody.childElementCount === 0) {
+      this.lastSlowRefreshMs = now;
+      this.renderLeftRail(state);
+    }
 
-    const flipLeft =
-      typeof window !== 'undefined' && target.x > window.innerWidth - 220;
-    this.elReticle.classList.toggle('flip-left', flipLeft);
+    // Active drawer rendering
+    if (state.activeDrawer === 'catalog') {
+      this.renderCatalog(state);
+    } else if (state.activeDrawer === 'radar') {
+      this.renderRadar(state);
+    } else if (state.activeDrawer === 'time') {
+      this.renderTimeDrawer(state);
+    } else if (state.activeDrawer === 'system') {
+      this.renderSystemDrawer(state);
+    }
 
-    const shortName = target.name
-      .replace(/\s*\(exemplo offline\)\s*/i, '')
-      .toUpperCase();
-    this.elReticleName.textContent = `TRK // ${shortName}`;
-    this.elReticleMeta.textContent = `ALT ${target.altitude.toFixed(1)}° · AZ ${target.azimuth.toFixed(0)}° ${azimuthToCardinal(target.azimuth)}`;
+    // Target Inspection Dossier (hidden when another drawer is open on mobile to keep screen clean)
+    const showInfo = Boolean(target) && state.activeDrawer === 'none';
+    this.elInfoCard.classList.toggle('hidden', !showInfo);
+    if (showInfo && target) {
+      this.renderInfoDossier(target, state);
+    }
   }
 
-  private renderIssDrawer(feed: IssFeedState, look: SatelliteLookAngles | null): void {
-    const statusLabel =
-      feed.status === 'live'
-        ? 'Conectado (wheretheiss.at)'
-        : feed.status === 'offline'
-          ? 'Modo offline'
-          : feed.status === 'error'
-            ? 'Conexão instável'
-            : 'Consultando órbita...';
+  private renderLeftRail(state: HudState): void {
+    const twilight = computeSkyTwilightSummary(state.date, state.location);
+    this.elSkyStatusBody.replaceChildren();
+    const row1 = el('div', 'mission-status-line');
+    row1.append(el('span', undefined, state.location.name), el('strong', undefined, twilight.phaseLabel));
+    const row2 = el('div', 'mission-status-line');
+    row2.append(
+      el('span', undefined, 'SOL'),
+      el('strong', undefined, `${Math.round(twilight.sunAltitudeDeg)}° · ${formatClockTime(twilight.sunset)}`),
+    );
+    const row3 = el('div', 'mission-status-line');
+    row3.append(
+      el('span', undefined, 'LUA CHEIA'),
+      el('strong', undefined, twilight.nextFullMoon ? twilight.nextFullMoon.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }) : '--'),
+    );
+    this.elSkyStatusBody.append(row1, row2, row3);
 
-    const container = this.elIssContent;
-    container.replaceChildren();
-
-    if (!feed.data) {
-      const empty = createEl('div', 'empty-state');
-      empty.append(
-        createEl('p', undefined, feed.errorMessage || statusLabel),
-        createEl('p', 'muted-text', 'A telemetria é consultada de forma educada a cada 15 segundos.'),
-      );
-      container.appendChild(empty);
+    // Visible bodies bar chart
+    const bodies = getSolarSystemBodies(state.date, state.location);
+    const visible = bodies.filter((b) => b.altitude > 0).sort((a, b) => b.altitude - a.altitude).slice(0, 6);
+    this.elVisiblePlanetsBody.replaceChildren();
+    if (visible.length === 0) {
+      this.elVisiblePlanetsBody.appendChild(el('span', 'ivory-note', 'Nenhum astro acima do horizonte.'));
       return;
     }
-
-    const d = feed.data;
-    const updatedStr = feed.lastUpdatedMs
-      ? new Date(feed.lastUpdatedMs).toLocaleTimeString('pt-BR')
-      : '--:--:--';
-    const visibleText = look?.visibleAboveHorizon
-      ? 'ACIMA DO HORIZONTE (VISÍVEL NO RADAR)'
-      : 'ABAIXO DO HORIZONTE (DIREÇÃO NA BORDA)';
-
-    const statusRow = createEl('div', 'iss-status-row');
-    statusRow.appendChild(
-      createEl(
-        'span',
-        `chip ${look?.visibleAboveHorizon ? 'badge-emerald' : 'badge-muted'}`,
-        visibleText,
-      ),
-    );
-    container.appendChild(statusRow);
-
-    if (feed.errorMessage) {
-      container.appendChild(createEl('p', 'warn-inline', feed.errorMessage));
-    }
-
-    const grid = createEl('div', 'metric-grid');
-    grid.append(
-      createMetricTile('ALTITUDE ORBITAL', `${d.altitudeKm.toFixed(1)} km`),
-      createMetricTile('VELOCIDADE', `${Math.round(d.velocityKmh).toLocaleString('pt-BR')} km/h`),
-      createMetricTile('COORD. SUB-SAT.', `${d.latitude.toFixed(2)}°, ${d.longitude.toFixed(2)}°`),
-      createMetricTile(
-        'DISTÂNCIA LOCAL',
-        `${look ? Math.round(look.slantRangeKm).toLocaleString('pt-BR') : '--'} km`,
-      ),
-      createMetricTile('ELEVAÇÃO', `${look ? look.altitude.toFixed(1) : '--'}°`),
-      createMetricTile(
-        'AZIMUTE',
-        look ? `${look.azimuth.toFixed(0)}° (${azimuthToCardinal(look.azimuth)})` : '--',
-      ),
-    );
-    container.appendChild(grid);
-
-    const footer = createEl('div', 'sheet-footer-note');
-    footer.append(
-      createEl('span', undefined, statusLabel),
-      createEl('span', undefined, `Atualizado às ${updatedStr}`),
-    );
-    container.appendChild(footer);
-  }
-
-  private renderAsteroidsDrawer(
-    feed: AsteroidsFeed,
-    positions: AsteroidRealtimePosition[],
-    showAsteroids: boolean,
-  ): void {
-    const posMap = new Map<string, AsteroidRealtimePosition>();
-    for (const p of positions) {
-      posMap.set(p.item.id, p);
-    }
-
-    const signature = `${feed.source}:${feed.updatedAt ?? ''}:${feed.count}:${showAsteroids ? 1 : 0}`;
-    if (signature === this.lastAstSignature) {
-      for (const [id, nodes] of this.astLiveNodes) {
-        const pos = posMap.get(id);
-        if (!pos) continue;
-        nodes.distEl.textContent = `${Math.round(pos.currentDistanceKm).toLocaleString('pt-BR')} km`;
-        nodes.altEl.textContent = `${pos.altitude.toFixed(0)}° ${azimuthToCardinal(pos.azimuth)}`;
-      }
-      return;
-    }
-
-    this.lastAstSignature = signature;
-    this.astLiveNodes.clear();
-
-    const container = this.elAsteroidsContent;
-    container.replaceChildren();
-
-    const toggleBtn = createEl(
-      'button',
-      `action-btn full-width ${showAsteroids ? 'accent' : ''}`,
-      showAsteroids
-        ? 'CAMADA 3D DE ASTEROIDES: ATIVA (N)'
-        : 'CAMADA 3D DE ASTEROIDES: OCULTA (N)',
-    );
-    toggleBtn.type = 'button';
-    toggleBtn.addEventListener('click', () => this.callbacks.onToggleAsteroidsLayer());
-    container.appendChild(toggleBtn);
-
-    if (feed.items.length === 0) {
-      const empty = createEl('div', 'empty-state');
-      empty.append(
-        createEl('p', undefined, 'Nenhum asteroide carregado no catálogo.'),
-        createEl(
-          'p',
-          'muted-text',
-          'Execute npm run refresh-asteroids para atualizar via NASA/JPL CNEOS.',
-        ),
-      );
-      container.appendChild(empty);
-      return;
-    }
-
-    const hazardousCount = feed.items.filter((i) => i.hazardous).length;
-    const dateTag = feed.updatedAt
-      ? ` · ${new Date(feed.updatedAt).toLocaleDateString('pt-BR')}`
-      : '';
-    const sourceText =
-      feed.source === 'jpl-cad'
-        ? `NASA/JPL CNEOS · Dados reais${dateTag} · Órbita cinemática em tempo real`
-        : feed.source === 'nasa-neows'
-          ? `NASA NeoWs · Dados reais${dateTag} · Órbita cinemática em tempo real`
-          : 'Catálogo local · Simulação cinemática em tempo real';
-
-    const summary = createEl('div', 'neo-summary');
-    summary.append(
-      createMetricTile('MONITORADOS', String(feed.count)),
-      createMetricTile('PERIGOSOS (PHA)', String(hazardousCount)),
-    );
-    container.appendChild(summary);
-    container.appendChild(createEl('p', 'muted-text neo-source', sourceText));
-
-    const list = createEl('div', 'neo-list');
-    for (const item of feed.items) {
-      const live = posMap.get(item.id);
-      const card = createEl('button', 'neo-item');
-      card.type = 'button';
-      card.setAttribute('aria-label', `Rastrear asteroide ${item.name} em tempo real`);
-      card.addEventListener('click', () => this.callbacks.onFocusAsteroid(item.id));
-
-      const head = createEl('div', 'neo-head');
-      head.appendChild(createEl('strong', 'neo-name', item.name));
-      head.appendChild(
-        createEl(
-          'span',
-          item.hazardous ? 'chip badge-orange' : 'chip badge-amber',
-          item.hazardous ? 'PHA' : 'NEO',
-        ),
-      );
-      card.appendChild(head);
-
-      const sub = createEl(
+    for (const b of visible) {
+      const row = el('button', 'planet-bar-row');
+      row.type = 'button';
+      const track = el('div', 'planet-bar-track');
+      const fill = el(
         'div',
-        'neo-sub',
-        `Aproximação: ${item.closeApproachDate} · Mín: ${item.missDistanceLunar.toFixed(2)} LD`,
+        b.id === 'Sun' ? 'planet-bar-fill sun' : b.id === 'Moon' ? 'planet-bar-fill moon' : 'planet-bar-fill',
       );
-      card.appendChild(sub);
-
-      const metrics = createEl('div', 'neo-metrics');
-      const line1 = createEl('span');
-      const liveDistEl = createEl(
-        'strong',
-        undefined,
-        live
-          ? `${Math.round(live.currentDistanceKm).toLocaleString('pt-BR')} km`
-          : `${Math.round(item.missDistanceKm).toLocaleString('pt-BR')} km`,
+      fill.style.width = `${Math.max(4, Math.min(100, Math.round((b.altitude / 90) * 100)))}%`;
+      track.appendChild(fill);
+      row.append(
+        el('span', undefined, b.name.slice(0, 8)),
+        track,
+        el('span', undefined, `${Math.round(b.altitude)}°`),
       );
-      const liveAltEl = createEl(
-        'strong',
-        undefined,
-        live ? `${live.altitude.toFixed(0)}° ${azimuthToCardinal(live.azimuth)}` : '--',
-      );
-      line1.append('Dist. atual: ', liveDistEl, ' · Céu: ', liveAltEl);
-
-      const line2 = createEl('span');
-      line2.append(
-        'Diâmetro: ',
-        createEl('strong', undefined, `${Math.round(item.diameterMinM)}–${Math.round(item.diameterMaxM)} m`),
-        ' · Vel: ',
-        createEl('strong', undefined, `${Math.round(item.velocityKmh).toLocaleString('pt-BR')} km/h`),
-      );
-      metrics.append(line1, line2);
-      card.appendChild(metrics);
-      card.appendChild(createEl('span', 'neo-track-cta', '[TRAVAR MIRA & APROXIMAR NAVE]'));
-
-      this.astLiveNodes.set(item.id, { distEl: liveDistEl, altEl: liveAltEl });
-      list.appendChild(card);
+      row.addEventListener('click', () => {
+        if (state.cameraMode === 'solar') {
+          this.cb.onFocusSolarBody(b.id);
+        } else {
+          this.cb.onSelectCatalogTarget(`body:${b.id}`, b.id === 'Moon' ? 'moon' : b.id === 'Sun' ? 'star' : 'planet');
+        }
+      });
+      this.elVisiblePlanetsBody.appendChild(row);
     }
-
-    container.appendChild(list);
   }
 
-  private renderInfoCard(target: HitTarget | null, cameraMode: CameraMode): void {
-    if (!target) {
-      this.elInfoCard.classList.add('hidden');
-      this.elInfoCard.replaceChildren();
+  private renderCatalog(state: HudState): void {
+    this.elCatalogFilters.querySelectorAll<HTMLButtonElement>('[data-cat]').forEach((btn) => {
+      const active = btn.dataset.cat === this.catalogCategory;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-selected', String(active));
+    });
+
+    interface CatEntry {
+      id: string;
+      name: string;
+      meta: string;
+      badge: string;
+      badgePha?: boolean;
+      kind: 'planet' | 'neo' | 'deepsky' | 'star' | 'craft';
+      action: () => void;
+    }
+
+    const items: CatEntry[] = [];
+    const bodies = getSolarSystemBodies(state.date, state.location);
+
+    if (this.catalogCategory === 'all' || this.catalogCategory === 'planets') {
+      for (const b of bodies) {
+        const meta = SOLAR_BODY_META[b.id];
+        items.push({
+          id: `body:${b.id}`,
+          name: meta?.name ?? b.name,
+          meta: `ALT ${Math.round(b.altitude)}° · AZ ${Math.round(b.azimuth)}° ${azimuthToCardinal(b.azimuth)}`,
+          badge: b.altitude >= 0 ? 'VISÍVEL' : 'ABAIXO',
+          kind: 'planet',
+          action: () => {
+            if (state.cameraMode === 'solar') this.cb.onFocusSolarBody(b.id);
+            else this.cb.onSelectCatalogTarget(`body:${b.id}`, b.id === 'Sun' ? 'star' : b.id === 'Moon' ? 'moon' : 'planet');
+            this.cb.onCloseDrawer();
+          },
+        });
+      }
+    }
+
+    if (this.catalogCategory === 'all' || this.catalogCategory === 'craft') {
+      items.push({
+        id: 'iss:25544',
+        name: 'ISS — Estação Espacial (25544)',
+        meta: state.issFeed.data
+          ? `${formatLat(state.issFeed.data.latitude)} ${formatLon(state.issFeed.data.longitude)} · ${Math.round(state.issFeed.data.altitudeKm)} km`
+          : 'Telemetria orbital em espera',
+        badge: 'LEO',
+        kind: 'craft',
+        action: () => {
+          this.cb.onSelectCatalogTarget('iss:25544', 'iss');
+          this.cb.onCloseDrawer();
+        },
+      });
+      items.push({
+        id: 'probe:relay-01',
+        name: 'Sonda Relay-01 (CAD Sculta)',
+        meta: 'Órbita de transferência alta',
+        badge: 'SONDA',
+        kind: 'craft',
+        action: () => {
+          this.cb.onSelectCatalogTarget('probe:relay-01', 'iss');
+          this.cb.onCloseDrawer();
+        },
+      });
+    }
+
+    if (this.catalogCategory === 'all' || this.catalogCategory === 'deepsky') {
+      for (const ds of DEEP_SKY_OBJECTS) {
+        items.push({
+          id: `deepsky:${ds.id}`,
+          name: ds.name,
+          meta: `${ds.category} · mag ${ds.magnitude.toFixed(1)}`,
+          badge: ds.style.toUpperCase(),
+          kind: 'deepsky',
+          action: () => {
+            this.cb.onSelectCatalogTarget(`deepsky:${ds.id}`, 'deepsky');
+            this.cb.onCloseDrawer();
+          },
+        });
+      }
+    }
+
+    if (this.catalogCategory === 'all' || this.catalogCategory === 'neos') {
+      for (const ast of state.asteroidPositions) {
+        items.push({
+          id: `asteroid:${ast.item.id}`,
+          name: ast.item.name,
+          meta: `${formatLightTime(ast.currentDistanceKm)} luz · ${ast.altitude >= 0 ? 'acima' : 'abaixo'}`,
+          badge: ast.item.hazardous ? 'PHA' : 'NEO',
+          badgePha: ast.item.hazardous,
+          kind: 'neo',
+          action: () => {
+            this.cb.onFocusAsteroid(ast.item.id);
+          },
+        });
+      }
+    }
+
+    if (this.catalogCategory === 'all' || this.catalogCategory === 'stars') {
+      const named = state.stars
+        .filter((s): s is [number, number, number, number, string] => Boolean(s[4]))
+        .sort((a, b) => a[2] - b[2])
+        .slice(0, 28);
+      for (const st of named) {
+        items.push({
+          id: `star:${st[4]}`,
+          name: st[4],
+          meta: `Magnitude ${st[2].toFixed(2)} · AR ${st[0].toFixed(1)}h`,
+          badge: 'ESTRELA',
+          kind: 'star',
+          action: () => {
+            this.cb.onSelectCatalogTarget(`star:${st[4]}`, 'star');
+            this.cb.onCloseDrawer();
+          },
+        });
+      }
+    }
+
+    const q = this.catalogQuery;
+    const filtered = q
+      ? items.filter((i) => i.name.toLowerCase().includes(q) || i.meta.toLowerCase().includes(q))
+      : items;
+
+    this.elCatalogList.replaceChildren();
+    if (filtered.length === 0) {
+      this.elCatalogList.appendChild(el('p', 'ivory-note', 'Nenhum objeto encontrado para esta busca.'));
       return;
     }
 
-    const isOrbit = cameraMode === 'orbit';
-    const kindLabel =
-      target.kind === 'iss'
-        ? 'ESTAÇÃO ORBITAL'
-        : target.kind === 'asteroid'
-          ? 'ASTEROIDE REAL (JPL)'
+    for (const item of filtered.slice(0, 60)) {
+      const btn = el('button', 'catalog-item');
+      btn.type = 'button';
+      const main = el('div', 'catalog-item-main');
+      main.append(el('span', 'catalog-item-name', item.name), el('span', 'catalog-item-meta', item.meta));
+      const badge = el('span', item.badgePha ? 'catalog-item-badge pha' : 'catalog-item-badge', item.badge);
+      btn.append(main, badge);
+      btn.addEventListener('click', item.action);
+      this.elCatalogList.appendChild(btn);
+    }
+  }
+
+  private renderRadar(state: HudState): void {
+    const bodies: SolarSystemBodyInfo[] = getSolarSystemBodies(state.date, state.location);
+    this.radarHits = renderPolarSkyRadar(
+      this.elRadarCanvas,
+      bodies,
+      state.issLook,
+      state.asteroidPositions,
+      state.theme,
+    );
+
+    // ISS Ground Track SVG & Telemetry
+    this.elRadarIssWrap.replaceChildren();
+    this.elRadarIssMetrics.replaceChildren();
+    const iss = state.issFeed.data;
+    if (iss) {
+      this.elRadarIssWrap.appendChild(
+        renderIssGroundTrackSvg(iss.latitude, iss.longitude, state.location.lat, state.location.lon),
+      );
+      this.elRadarIssMetrics.append(
+        makeMetric('LAT / LON', `${formatLat(iss.latitude)} ${formatLon(iss.longitude)}`, true),
+        makeMetric('ALTITUDE', `${iss.altitudeKm.toFixed(1)} km`),
+        makeMetric('VELOCIDADE', `${Math.round(iss.velocityKmh).toLocaleString('pt-BR')} km/h`),
+        makeMetric('VISIBILIDADE', state.issLook ? `${Math.round(state.issLook.altitude)}° ALT` : '--'),
+        makeMetric('AZIMUTE', state.issLook ? `${Math.round(state.issLook.azimuth)}° ${azimuthToCardinal(state.issLook.azimuth)}` : '--'),
+      );
+    } else {
+      this.elRadarIssMetrics.appendChild(makeMetric('STATUS', state.issFeed.errorMessage || 'Aguardando telemetria...', true));
+    }
+
+    // NEO filter pills
+    this.elRadarNeoFilters.querySelectorAll<HTMLButtonElement>('[data-neo-filter]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.neoFilter === this.neoFilter);
+    });
+
+    const filteredNeos = state.asteroidPositions.filter((a) => {
+      if (this.neoFilter === 'pha') return a.item.hazardous;
+      if (this.neoFilter === 'visible') return a.altitude >= 0;
+      return true;
+    });
+
+    this.elRadarNeoTable.replaceChildren();
+    const neoTable = el('table', 'ephemeris-table');
+    const nHead = el('thead');
+    const nHr = el('tr');
+    for (const h of ['OBJETO', 'DIST', 'ALT', 'TIPO']) {
+      nHr.appendChild(el('th', undefined, h));
+    }
+    nHead.appendChild(nHr);
+    neoTable.appendChild(nHead);
+    const nBody = el('tbody');
+    for (const a of filteredNeos.slice(0, 12)) {
+      const tr = el('tr', 'clickable-row');
+      tr.append(
+        el('td', undefined, a.item.name.slice(0, 18)),
+        el('td', undefined, `${a.item.missDistanceLunar.toFixed(1)} LD`),
+        el('td', undefined, `${Math.round(a.altitude)}°`),
+        el('td', undefined, a.item.hazardous ? 'PHA' : 'NEO'),
+      );
+      tr.addEventListener('click', () => this.cb.onFocusAsteroid(a.item.id));
+      nBody.appendChild(tr);
+    }
+    neoTable.appendChild(nBody);
+    this.elRadarNeoTable.appendChild(neoTable);
+
+    // Solar System Ephemeris Matrix
+    this.elRadarEphTable.replaceChildren();
+    const eTable = el('table', 'ephemeris-table');
+    const eHead = el('thead');
+    const eHr = el('tr');
+    for (const h of ['CORPO', 'ALT', 'AZ', 'MAG']) {
+      eHr.appendChild(el('th', undefined, h));
+    }
+    eHead.appendChild(eHr);
+    eTable.appendChild(eHead);
+    const eBody = el('tbody');
+    for (const b of bodies) {
+      const tr = el('tr', 'clickable-row');
+      tr.append(
+        el('td', undefined, SOLAR_BODY_META[b.id]?.name ?? b.name),
+        el('td', undefined, `${Math.round(b.altitude)}°`),
+        el('td', undefined, `${Math.round(b.azimuth)}° ${azimuthToCardinal(b.azimuth)}`),
+        el('td', undefined, b.magnitude !== undefined ? b.magnitude.toFixed(1) : '--'),
+      );
+      tr.addEventListener('click', () => {
+        if (state.cameraMode === 'solar') this.cb.onFocusSolarBody(b.id);
+        else this.cb.onSelectCatalogTarget(`body:${b.id}`, b.id === 'Sun' ? 'star' : b.id === 'Moon' ? 'moon' : 'planet');
+        this.cb.onCloseDrawer();
+      });
+      eBody.appendChild(tr);
+    }
+    eTable.appendChild(eBody);
+    this.elRadarEphTable.appendChild(eTable);
+  }
+
+  private renderTimeDrawer(state: HudState): void {
+    this.elPlayBtn.textContent = state.isPlaying ? '⏸ PAUSAR' : '▶ PLAY';
+    this.elPlayBtn.classList.toggle('active', state.isPlaying);
+    this.elPlayBtn.setAttribute('aria-pressed', String(state.isPlaying));
+    this.elTimeSlider.value = String(state.sliderHours);
+    if (document.activeElement !== this.elDatetimeInput) {
+      this.elDatetimeInput.value = toDatetimeLocalValue(state.date);
+    }
+    this.elWarpPills.querySelectorAll<HTMLButtonElement>('[data-rate]').forEach((btn) => {
+      btn.classList.toggle('active', Number(btn.dataset.rate) === state.timeWarpRate);
+    });
+
+    const events = computeQuickJumpEvents(state.date, state.location);
+    this.elJumpGrid.replaceChildren();
+    for (const ev of events) {
+      const btn = el('button', 'jump-btn');
+      btn.type = 'button';
+      btn.append(
+        el('span', 'jump-label', ev.label),
+        el(
+          'span',
+          'jump-time',
+          ev.time.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }),
+        ),
+      );
+      btn.addEventListener('click', () => this.cb.onJumpToDate(ev.time));
+      this.elJumpGrid.appendChild(btn);
+    }
+  }
+
+  private renderSystemDrawer(state: HudState): void {
+    this.elTierGrid.querySelectorAll<HTMLButtonElement>('[data-tier]').forEach((btn) => {
+      const active = btn.dataset.tier === state.quality;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    });
+    this.elTierDesc.textContent = getGraphicsProfile(state.quality).description;
+
+    this.elThemePills.querySelectorAll<HTMLButtonElement>('[data-theme-opt]').forEach((btn) => {
+      const active = btn.dataset.themeOpt === state.theme;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    });
+
+    const toggles: Array<{ label: string; on: boolean; onClick: () => void }> = [
+      { label: 'Constelações (C)', on: state.showConstellations, onClick: this.cb.onToggleConstellations },
+      { label: 'Grade de coordenadas (G)', on: state.showGrid, onClick: this.cb.onToggleGrid },
+      { label: 'Nomes e rótulos (L)', on: state.showLabels, onClick: this.cb.onToggleLabels },
+      { label: 'Asteroides NEOs (N)', on: state.showAsteroids, onClick: this.cb.onToggleAsteroidsLayer },
+      { label: 'Órbitas solares', on: state.showSolarOrbits, onClick: this.cb.onToggleSolarOrbits },
+      { label: 'Efeitos espaciais (X)', on: state.showSpaceFx, onClick: this.cb.onToggleSpaceFx },
+      { label: 'Cabine de superfície (H)', on: state.showCockpit, onClick: this.cb.onToggleCockpit },
+    ];
+
+    this.elToggleList.replaceChildren();
+    for (const t of toggles) {
+      const row = el('div', 'toggle-row');
+      const pill = el('button', t.on ? 'toggle-pill on' : 'toggle-pill');
+      pill.type = 'button';
+      pill.setAttribute('aria-pressed', String(t.on));
+      if (t.on) {
+        pill.append(el('span', 'toggle-check', '✓'), el('span', undefined, 'ON'));
+      } else {
+        pill.append(el('span', undefined, 'OFF'));
+      }
+      pill.addEventListener('click', t.onClick);
+      row.append(el('span', undefined, t.label), pill);
+      this.elToggleList.appendChild(row);
+    }
+
+    this.elCompassBtn.disabled = !state.compassSupported;
+    this.elCompassBtn.textContent = !state.compassSupported
+      ? 'BÚSSOLA INDISPONÍVEL'
+      : state.compassActive
+        ? 'DESATIVAR BÚSSOLA AR'
+        : 'ATIVAR BÚSSOLA AR';
+
+    if (state.geoStatus) {
+      this.elGeoStatus.textContent = state.geoStatus;
+      this.elGeoStatus.classList.remove('hidden');
+    } else {
+      this.elGeoStatus.classList.add('hidden');
+    }
+
+    if (document.activeElement !== this.elInputLat) {
+      this.elInputLat.value = String(state.location.lat.toFixed(2));
+    }
+    if (document.activeElement !== this.elInputLon) {
+      this.elInputLon.value = String(state.location.lon.toFixed(2));
+    }
+  }
+
+  private renderInfoDossier(target: HitTarget, state: HudState): void {
+    this.elInfoCard.replaceChildren();
+
+    const stripe = el('div', 'arc-stripe');
+    stripe.append(el('span', 'arc-c'), el('span', 'arc-e'), el('span', 'arc-y'), el('span', 'arc-o'));
+
+    const header = el('div', 'ivory-dossier-header');
+    const titleWrap = el('div');
+    const eyebrow =
+      target.kind === 'asteroid'
+        ? 'NEO // APROXIMAÇÃO'
+        : target.kind === 'iss'
+          ? 'SPACECRAFT // TELEMETRIA'
           : target.kind === 'deepsky'
-            ? 'OBJETO PROFUNDO'
-            : target.kind === 'moon'
-              ? 'SATÉLITE NATURAL'
-              : target.kind === 'planet'
-                ? 'PLANETA'
-                : target.id === 'body:Sun'
-                  ? 'ESTRELA CENTRAL (SOL)'
-                  : 'ESTRELA';
-
-    const eyebrowText = isOrbit
-      ? `NAV-COMP // ALVO TRAVADO · ${kindLabel}`
-      : `OBS-SPEC // ${kindLabel}`;
-
-    const stripe = createEl('div', 'arc-stripe');
-    stripe.setAttribute('aria-hidden', 'true');
-    stripe.append(
-      createEl('span', 'arc-c'),
-      createEl('span', 'arc-a'),
-      createEl('span', 'arc-o'),
-    );
-
-    const header = createEl('div', 'sheet-header');
-    const titleWrap = createEl('div');
-    titleWrap.append(
-      createEl('span', 'sheet-eyebrow', eyebrowText),
-      createEl('h2', 'sheet-title', target.name),
-    );
-    const closeBtn = createEl('button', 'icon-close');
+            ? 'DEEP SKY // CATÁLOGO'
+            : 'DOSSIÊ // ALVO ATIVO';
+    titleWrap.append(el('span', 'ivory-eyebrow', eyebrow), el('h2', 'ivory-title', target.name));
+    const closeBtn = el('button', 'icon-close');
     closeBtn.type = 'button';
-    closeBtn.setAttribute('aria-label', 'Fechar ficha');
+    closeBtn.setAttribute('aria-label', 'Fechar dossiê');
     closeBtn.innerHTML = ICONS.close;
-    closeBtn.addEventListener('click', () => this.callbacks.onCloseInfo());
+    closeBtn.addEventListener('click', () => this.cb.onCloseInfo());
     header.append(titleWrap, closeBtn);
 
-    const statusStrip = createEl('div', 'target-status-row');
-    const visibleLocal = target.altitude >= 0;
-    statusStrip.appendChild(
-      createEl(
-        'span',
-        `chip ${visibleLocal ? 'badge-emerald' : 'badge-muted'}`,
-        visibleLocal ? 'ACIMA DO HORIZONTE LOCAL' : 'ABAIXO DO HORIZONTE LOCAL',
-      ),
+    const body = el('div', 'info-card-body');
+    const rawBodyId = target.id.startsWith('body:') ? target.id.replace('body:', '') : null;
+    const facts = rawBodyId ? PLANET_PHYSICAL_FACTS[rawBodyId] : undefined;
+
+    if (rawBodyId === 'Moon') {
+      const headRow = el('div', 'info-head-row');
+      const liveMoon = getSolarSystemBodies(state.date, state.location).find((b) => b.id === 'Moon');
+      const phaseAngle = liveMoon?.phaseAngleDeg ?? 0;
+      const phaseFrac = liveMoon?.phaseFraction ?? 0.5;
+      headRow.append(
+        renderMoonPhaseSvg(phaseAngle, phaseFrac),
+        el('p', 'info-desc', facts?.highlight ?? `Iluminação lunar: ${Math.round(phaseFrac * 100)}%`),
+      );
+      body.appendChild(headRow);
+    } else if (facts) {
+      body.appendChild(el('p', 'info-desc', facts.highlight));
+    } else if (target.description) {
+      body.appendChild(el('p', 'info-desc', target.description));
+    }
+
+    const metrics = el('div', 'ivory-metric-grid');
+    metrics.append(
+      makeIvoryMetric('ALTITUDE', `${target.altitude.toFixed(1)}°`),
+      makeIvoryMetric('AZIMUTE', `${target.azimuth.toFixed(1)}° ${azimuthToCardinal(target.azimuth)}`),
     );
-    if (target.kind === 'asteroid') {
-      statusStrip.appendChild(
-        createEl(
-          'span',
-          `chip ${target.hazardous ? 'badge-orange' : 'badge-amber'}`,
-          target.hazardous ? 'PHA · PERIGOSO' : 'NEO · NOMINAL',
-        ),
+    if (target.distanceKm !== undefined) {
+      metrics.append(makeIvoryMetric('TEMPO-LUZ', formatLightTime(target.distanceKm)));
+    }
+    if (target.magnitude !== undefined) {
+      metrics.append(makeIvoryMetric('MAGNITUDE', target.magnitude.toFixed(2)));
+    }
+    if (facts) {
+      metrics.append(
+        makeIvoryMetric('RAIO MÉDIO', `${facts.radiusKm.toLocaleString('pt-BR')} km`),
+        makeIvoryMetric('GRAVIDADE', `${facts.gravityMs2} m/s²`),
+        makeIvoryMetric('TEMPERATURA', facts.tempC),
+        makeIvoryMetric('LUAS', String(facts.moonsCount)),
       );
     }
+    body.appendChild(metrics);
 
-    const grid = createEl('div', 'metric-grid');
-    grid.append(
-      createMetricTile('ALTITUDE', `${target.altitude.toFixed(1)}°`),
-      createMetricTile('AZIMUTE', `${target.azimuth.toFixed(1)}° (${azimuthToCardinal(target.azimuth)})`),
-    );
-
-    if (target.kind === 'iss') {
-      if (target.distanceKm !== undefined) {
-        grid.appendChild(
-          createMetricTile('DISTÂNCIA', `${Math.round(target.distanceKm).toLocaleString('pt-BR')} km`),
-        );
-      }
-      if (target.velocityKmh !== undefined) {
-        grid.appendChild(
-          createMetricTile('VELOCIDADE', `${Math.round(target.velocityKmh).toLocaleString('pt-BR')} km/h`),
-        );
-      }
-      if (target.orbitalAltKm !== undefined) {
-        grid.appendChild(
-          createMetricTile('ALT. ORBITAL', `${target.orbitalAltKm.toFixed(1)} km`),
-        );
-      }
-      if (target.distanceKm !== undefined && isOrbit) {
-        grid.appendChild(createMetricTile('SINAL LUZ', formatLightTime(target.distanceKm)));
-      }
-    } else if (target.kind === 'asteroid') {
-      if (target.distanceKm !== undefined) {
-        grid.appendChild(
-          createMetricTile('DIST. ATUAL', `${Math.round(target.distanceKm).toLocaleString('pt-BR')} km`),
-        );
-        grid.appendChild(
-          createMetricTile('TEMPO-LUZ', formatLightTime(target.distanceKm)),
-        );
-      }
-      if (target.velocityKmh !== undefined) {
-        grid.appendChild(
-          createMetricTile('VELOCIDADE', `${Math.round(target.velocityKmh).toLocaleString('pt-BR')} km/h`),
-        );
-      }
-      if (target.diameterMinM !== undefined && target.diameterMaxM !== undefined) {
-        grid.appendChild(
-          createMetricTile('DIÂMETRO EST.', `${Math.round(target.diameterMinM)}–${Math.round(target.diameterMaxM)} m`),
-        );
-      }
-      if (target.missDistanceLunar !== undefined) {
-        grid.appendChild(
-          createMetricTile('MÍN. APROX.', `${target.missDistanceLunar.toFixed(2)} LD`),
-        );
-      }
-      if (target.hoursFromClosestApproach !== undefined) {
-        const dt = target.hoursFromClosestApproach;
-        const sign = dt >= 0 ? '+' : '-';
-        grid.appendChild(
-          createMetricTile('ΔT APROX.', `T${sign}${Math.abs(dt).toFixed(1)}h`),
-        );
-      }
-    } else if (target.kind === 'deepsky') {
-      if (target.category) {
-        grid.appendChild(createMetricTile('CATEGORIA', target.category, true));
-      }
-      if (target.distanceLy !== undefined) {
-        grid.appendChild(
-          createMetricTile('DISTÂNCIA', `${target.distanceLy.toLocaleString('pt-BR')} al`),
-        );
-      }
-      grid.appendChild(createMetricTile('MAGNITUDE', target.magnitude.toFixed(2)));
-    } else {
-      grid.appendChild(createMetricTile('MAGNITUDE', target.magnitude.toFixed(2)));
-      if (target.distanceKm !== undefined) {
-        grid.appendChild(
-          createMetricTile('DISTÂNCIA', `${Math.round(target.distanceKm).toLocaleString('pt-BR')} km`),
-        );
-        if (isOrbit) {
-          grid.appendChild(createMetricTile('TEMPO-LUZ', formatLightTime(target.distanceKm)));
-        }
-      } else if (target.distanceAu !== undefined) {
-        grid.appendChild(createMetricTile('DISTÂNCIA', `${target.distanceAu.toFixed(3)} UA`));
-        if (isOrbit) {
-          grid.appendChild(
-            createMetricTile('TEMPO-LUZ', formatLightTime(target.distanceAu * 149_597_870.7)),
-          );
-        }
-      }
-      if (target.phaseName) {
-        grid.appendChild(
-          createMetricTile(
-            'FASE LUNAR',
-            `${target.phaseName} (${Math.round((target.phaseFraction ?? 0) * 100)}%)`,
-            true,
-          ),
-        );
-      }
+    // 24h visibility sparkline SVG for solar system bodies
+    if (rawBodyId && rawBodyId !== 'Earth') {
+      const eph = computeBodyEphemeris(rawBodyId, state.date, state.location);
+      const wrap = el('div', 'sparkline-wrap');
+      wrap.appendChild(renderVisibilitySparklineSvg(eph.altitudeCurve24h, 0));
+      body.appendChild(wrap);
     }
 
-    const children: HTMLElement[] = [stripe, header, statusStrip, grid];
-
-    if (target.description) {
-      children.push(createEl('p', 'muted-text', target.description));
-    } else if (target.simulatedTrack) {
-      children.push(
-        createEl(
-          'p',
-          'muted-text',
-          'Efeméride real de aproximação NASA/JPL CNEOS com propagação orbital em tempo real.',
-        ),
-      );
+    const actions = el('div', 'info-actions');
+    if (rawBodyId && rawBodyId !== 'Moon') {
+      const solarBtn = el('button', 'cta-yellow', '▸ ORBITAR CORPO');
+      solarBtn.type = 'button';
+      solarBtn.addEventListener('click', () => this.cb.onFocusSolarBody(rawBodyId));
+      actions.appendChild(solarBtn);
+    } else if (target.worldPos && state.cameraMode === 'orbit') {
+      const flyBtn = el('button', 'cta-yellow', '▸ APROXIMAR NAVE');
+      flyBtn.type = 'button';
+      flyBtn.addEventListener('click', () => this.cb.onApproachTarget(target));
+      actions.appendChild(flyBtn);
     }
 
-    if (isOrbit) {
-      const actions = createEl('div', 'nav-actions');
-      if (target.worldPos) {
-        const approachBtn = createEl('button', 'action-btn small primary', 'APROXIMAR NAVE (F)');
-        approachBtn.type = 'button';
-        approachBtn.addEventListener('click', () => this.callbacks.onApproachTarget(target));
-        actions.appendChild(approachBtn);
-      }
-
-      const surfaceBtn = createEl(
-        'button',
-        `action-btn small ${visibleLocal ? 'accent' : ''}`,
-        visibleLocal ? 'VER NA SUPERFÍCIE' : 'ABAIXO DO HORIZONTE',
-      );
-      surfaceBtn.type = 'button';
-      surfaceBtn.disabled = !visibleLocal;
-      surfaceBtn.addEventListener('click', () => this.callbacks.onInspectFromSurface(target));
-      actions.appendChild(surfaceBtn);
-
-      if (
-        (target.subLatDeg !== undefined && target.subLonDeg !== undefined) ||
-        target.kind === 'iss'
-      ) {
-        const alignBtn = createEl('button', 'action-btn small', 'ALINHAR ÓRBITA');
-        alignBtn.type = 'button';
-        alignBtn.addEventListener('click', () => this.callbacks.onSlewOrbitToTarget(target));
-        actions.appendChild(alignBtn);
-      }
-      children.push(actions);
+    if (target.altitude >= 0 && state.cameraMode !== 'surface') {
+      const surfBtn = el('button', 'cta-secondary', 'VER DO CHÃO');
+      surfBtn.type = 'button';
+      surfBtn.addEventListener('click', () => this.cb.onInspectFromSurface(target));
+      actions.appendChild(surfBtn);
     }
 
-    this.elInfoCard.replaceChildren(...children);
-    this.elInfoCard.classList.remove('hidden');
+    body.appendChild(actions);
+    this.elInfoCard.append(stripe, header, body);
   }
 }

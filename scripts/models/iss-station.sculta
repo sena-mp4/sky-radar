@@ -1,0 +1,90 @@
+# International Space Station (ISS) — Sculta-Pipe CAD Model
+# Z-up in Sculta; exported with --scene to glTF 2.0 (Y-up) for Three.js
+
+# === Helper dimensions (meters, scaled for orbital display) ===
+truss_len = 8.8
+truss_w = 0.28
+truss_h = 0.26
+
+# === Materials (applied per named part) ===
+# Truss & metallic structure
+truss_beam = box(truss_len, truss_w, truss_h) | mat("iss_aluminum", color=(0.74, 0.77, 0.81), metallic=0.82, roughness=0.34) | group("iss/truss")
+
+# Truss bulkhead collars along main spine (instanced)
+_collar = box(0.08, 0.34, 0.32) | bevel(all, 0.015, 1) | mat("iss_dark_alloy", color=(0.38, 0.42, 0.48), metallic=0.86, roughness=0.36)
+truss_collars = inst(_collar, at=[(-3.8 + i * 0.76, 0, 0) for i in range(11)], group="iss/truss", name="collar")
+
+# Solar Alpha Rotary Joints (SARJ) — outboard port & starboard rings
+_sarj_ring = pipe(0.28, 0.16, 0.14) | rot(0, 90, 0) | mat("iss_titanium", color=(0.64, 0.67, 0.72), metallic=0.90, roughness=0.28)
+sarj_joints = inst(_sarj_ring, at=[(-2.55, 0, 0), (2.55, 0, 0)], group="iss/truss", name="sarj")
+
+# === Pressurized Central Stack (along Y axis) ===
+# Forward Harmony Node + Destiny Lab + Unity + Zvezda service module
+_fwd_node = cyl(0.32, 0.82, segs=24, axis="y") | move(0, 1.35, 0)
+_destiny = cyl(0.30, 1.15, segs=24, axis="y") | move(0, 0.42, 0)
+_unity = cyl(0.29, 0.72, segs=24, axis="y") | move(0, -0.45, 0)
+_zarya = cyl(0.28, 1.10, segs=24, axis="y") | move(0, -1.32, 0)
+_zvezda = cyl(0.27, 0.96, segs=24, axis="y") | move(0, -2.28, 0)
+_aft_cone = cone(0.27, 0.14, 0.28, segs=20) | rot(90, 0, 0) | move(0, -2.86, 0)
+_fwd_cone = cone(0.30, 0.16, 0.26, segs=20) | rot(-90, 0, 0) | move(0, 1.88, 0)
+
+# Radial lab modules (Columbus + Kibo) docked perpendicular at Harmony
+_columbus = cyl(0.24, 0.88, segs=20, axis="x") | move(0.68, 1.32, 0)
+_kibo = cyl(0.26, 1.18, segs=20, axis="x") | move(-0.82, 1.32, 0)
+_kibo_exposed = box(0.42, 0.34, 0.16) | move(-1.58, 1.32, -0.04)
+
+# Docking collars between pressurized modules
+_dock_ring = pipe(0.33, 0.25, 0.08) | rot(90, 0, 0) | mat("iss_dock_ring", color=(0.45, 0.48, 0.54), metallic=0.88, roughness=0.32)
+dock_rings = inst(_dock_ring, at=[(0, 1.72, 0), (0, 0.96, 0), (0, -0.12, 0), (0, -0.80, 0), (0, -1.84, 0)], group="iss/modules", name="dock_ring")
+
+pressurized_stack = union([_fwd_node, _destiny, _unity, _zarya, _zvezda, _aft_cone, _fwd_cone, _columbus, _kibo, _kibo_exposed]) | mat("iss_thermal_white", color=(0.90, 0.91, 0.93), metallic=0.14, roughness=0.44) | group("iss/modules")
+
+# Radial docking node & airlock adapter
+_quest_airlock = cyl(0.18, 0.62, segs=18, axis="x") | move(0.48, -0.45, 0)
+_radial_port = cyl(0.16, 0.42, segs=16, axis="z") | move(0, 1.32, 0.40)
+_aft_port = cyl(0.15, 0.32, segs=16, axis="z") | move(0, -1.28, -0.34)
+radial_nodes = union([_quest_airlock, _radial_port, _aft_port]) | mat("iss_thermal_cream", color=(0.86, 0.84, 0.79), metallic=0.22, roughness=0.48) | group("iss/modules")
+
+# === Cupola (nadir observation dome on Unity node) ===
+_cupola_base = cone(0.22, 0.14, 0.18, segs=7) | rot(180, 0, 0) | move(0, -0.45, -0.34)
+cupola = _cupola_base | mat("iss_cupola_metal", color=(0.56, 0.59, 0.64), metallic=0.80, roughness=0.35) | group("iss/modules")
+cupola_window = cyl(0.11, 0.04, segs=7, axis="z") | move(0, -0.45, -0.43) | mat("iss_cupola_glass", color=(0.14, 0.42, 0.62), metallic=0.20, roughness=0.12, emissive=(0.05, 0.18, 0.28)) | group("iss/modules")
+
+# === 8 Solar Array Wings (4 port, 4 starboard) ===
+# Mast canisters & gold Kapton photovoltaic wing frames
+_sa_mast = box(0.08, 2.55, 0.05) | mat("iss_gold_mast", color=(0.82, 0.62, 0.24), metallic=0.78, roughness=0.34)
+_sa_panel = box(0.68, 2.38, 0.025) | bevel(all, 0.008, 1) | mat("iss_solar_blue", color=(0.08, 0.20, 0.46), metallic=0.48, roughness=0.24)
+_sa_canister = cyl(0.09, 0.26, segs=12, axis="y") | mat("iss_aluminum_can", color=(0.76, 0.79, 0.83), metallic=0.84, roughness=0.32)
+
+# Wing centers: X in [-4.0, -3.15, 3.15, 4.0], Y in [-1.52, +1.52]
+_wing_pos = [
+  (-4.00, 1.52, 0), (-4.00, -1.52, 0),
+  (-3.15, 1.52, 0), (-3.15, -1.52, 0),
+  ( 3.15, 1.52, 0), ( 3.15, -1.52, 0),
+  ( 4.00, 1.52, 0), ( 4.00, -1.52, 0),
+]
+_can_pos = [
+  (-4.00, 0.22, 0), (-4.00, -0.22, 0),
+  (-3.15, 0.22, 0), (-3.15, -0.22, 0),
+  ( 3.15, 0.22, 0), ( 3.15, -0.22, 0),
+  ( 4.00, 0.22, 0), ( 4.00, -0.22, 0),
+]
+solar_panels = inst(_sa_panel, at=_wing_pos, rot=[(18, 0, 0) for _ in range(8)], group="iss/solar", name="sa_wing")
+solar_masts = inst(_sa_mast, at=_wing_pos, rot=[(18, 0, 0) for _ in range(8)], group="iss/solar", name="sa_mast")
+solar_canisters = inst(_sa_canister, at=_can_pos, group="iss/solar", name="sa_can")
+
+# === Thermal Radiators (6 white corrugated radiator panels aft of main truss) ===
+_rad_panel = box(0.32, 1.32, 0.028) | bevel(all, 0.008, 1) | mat("iss_radiator_white", color=(0.93, 0.94, 0.96), metallic=0.18, roughness=0.38)
+_rad_pos = [
+  (-1.85, -0.88, 0), (-1.45, -0.88, 0), (-1.05, -0.88, 0),
+  ( 1.05, -0.88, 0), ( 1.45, -0.88, 0), ( 1.85, -0.88, 0),
+]
+radiators = inst(_rad_panel, at=_rad_pos, rot=[(0, 72, 0) for _ in range(6)], group="iss/radiators", name="rad")
+
+# === Truss Cross-Connect Strut to Harmony / Destiny ===
+_center_yoke = box(0.62, 0.56, 0.34) | move(0, 0.12, 0.12) | mat("iss_yoke", color=(0.68, 0.71, 0.76), metallic=0.84, roughness=0.34) | group("iss/truss")
+
+# === S-band / Ku-band High-Gain Comm Dish ===
+_dish_mast = cyl(0.035, 0.55, segs=12, axis="z") | move(0.92, 0.0, 0.38)
+_dish_cup = cone(0.04, 0.24, 0.11, segs=20) | move(0.92, 0.0, 0.66)
+comm_antenna = union([_dish_mast, _dish_cup]) | mat("iss_antenna_gold", color=(0.86, 0.74, 0.42), metallic=0.72, roughness=0.32) | group("iss/comms")

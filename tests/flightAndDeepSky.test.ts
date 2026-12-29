@@ -139,7 +139,7 @@ describe('flightMath & deepSkyCatalog & real JPL asteroids', () => {
     }
   });
 
-  it('ensures procedural textures and HUD strictly avoid shadowBlur, blur(), and inline style attrs', () => {
+  it('ensures procedural textures and HUD avoid shadowBlur and inline style attrs, and CSS disables glass on low quality', () => {
     const texSrc = fs.readFileSync(
       path.resolve('src/renderer/proceduralTextures.ts'),
       'utf8',
@@ -150,7 +150,9 @@ describe('flightMath & deepSkyCatalog & real JPL asteroids', () => {
     expect(hudSrc).not.toMatch(/\sstyle="/i);
 
     const cssSrc = fs.readFileSync(path.resolve('src/style.css'), 'utf8');
-    expect(cssSrc).not.toMatch(/backdrop-filter/i);
-    expect(cssSrc).not.toMatch(/\bblur\s*\(/i);
+    expect(cssSrc).toContain(":root[data-quality='low']");
+    expect(cssSrc).toMatch(/backdrop-filter\s*:\s*none/i);
+    expect(cssSrc).toContain(":root[data-theme='light']");
+    expect(cssSrc).toContain(":root[data-theme='night']");
   });
 });

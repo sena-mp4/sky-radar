@@ -1,0 +1,59 @@
+# Deep Space Probe — Sculta-Pipe CAD Model
+# Hexagonal MLI bus, parabolic high-gain dish, dual solar wings, optical telescope barrel, magnetometer boom
+
+# === Hexagonal Spacecraft Bus (gold MLI foil) ===
+_bus_core = cyl(0.72, 0.88, segs=6, axis="z") | bevel(top_rim, 0.04, 1) | bevel(bottom_rim, 0.04, 1)
+bus_body = _bus_core | mat("probe_gold_mli", color=(0.86, 0.65, 0.22), metallic=0.88, roughness=0.30) | group("probe/bus")
+
+# Upper & lower structural adapter rings (brushed titanium)
+_ring_top = pipe(0.76, 0.62, 0.07) | move(0, 0, 0.41)
+_ring_bot = pipe(0.68, 0.52, 0.08) | move(0, 0, -0.44)
+bus_rings = union([_ring_top, _ring_bot]) | mat("probe_titanium", color=(0.68, 0.72, 0.78), metallic=0.90, roughness=0.28) | group("probe/bus")
+
+# Star tracker pods (2 small angled boxes on bus sides)
+_star_tracker = box(0.18, 0.18, 0.14) | bevel(all, 0.015, 1) | mat("probe_dark_alloy", color=(0.24, 0.27, 0.32), metallic=0.82, roughness=0.38)
+star_trackers = inst(_star_tracker, at=[(0.56, 0.44, 0.16), (-0.56, 0.44, 0.16)], rot=[(0, 20, -25), (0, -20, 25)], group="probe/bus", name="tracker")
+
+# === Parabolic High-Gain Antenna Dish (mounted atop bus along +Z) ===
+_dish_profile = [
+  (0.0, 0.00), (0.18, 0.01), (0.36, 0.04), (0.54, 0.10),
+  (0.72, 0.19), (0.88, 0.30), (0.98, 0.39), (0.96, 0.42),
+  (0.84, 0.32), (0.68, 0.21), (0.50, 0.12), (0.32, 0.06),
+  (0.14, 0.03), (0.0, 0.025)
+]
+_dish_pedestal = cyl(0.14, 0.19, segs=18, axis="z") | move(0, 0, 0.515)
+hga_dish = revolve(_dish_profile, segs=32) | move(0, 0, 0.60) | add(_dish_pedestal) | mat("probe_ceramic_white", color=(0.92, 0.91, 0.89), metallic=0.14, roughness=0.38) | group("probe/hga")
+
+# Tripod feed struts + subreflector feed horn
+_strut_a = tube([(0.72, 0.0, 0.80), (0.0, 0.0, 1.38)], r=0.018)
+_strut_b = tube([(-0.36, 0.62, 0.80), (0.0, 0.0, 1.38)], r=0.018)
+_strut_c = tube([(-0.36, -0.62, 0.80), (0.0, 0.0, 1.38)], r=0.018)
+_feed_horn = cone(0.12, 0.06, 0.14, segs=18) | move(0, 0, 1.36)
+hga_feed = union([_strut_a, _strut_b, _strut_c, _feed_horn]) | mat("probe_feed_metal", color=(0.74, 0.77, 0.82), metallic=0.86, roughness=0.28) | group("probe/hga")
+
+# === Dual Articulated Solar Wings (±X) ===
+_wing_strut = box(0.75, 0.10, 0.06) | mat("probe_titanium_strut", color=(0.64, 0.68, 0.74), metallic=0.85, roughness=0.32)
+_wing_frame = box(2.25, 0.78, 0.03) | bevel(all, 0.01, 1) | mat("probe_frame_silver", color=(0.76, 0.79, 0.83), metallic=0.82, roughness=0.32)
+_wing_cell = box(2.12, 0.68, 0.036) | mat("probe_solar_blue", color=(0.07, 0.22, 0.50), metallic=0.45, roughness=0.22)
+
+solar_struts = inst(_wing_strut, at=[(-0.98, 0, 0.05), (0.98, 0, 0.05)], group="probe/solar", name="strut")
+solar_frames = inst(_wing_frame, at=[(-2.22, 0, 0.05), (2.22, 0, 0.05)], group="probe/solar", name="frame")
+solar_cells = inst(_wing_cell, at=[(-2.22, 0, 0.05), (2.22, 0, 0.05)], group="probe/solar", name="cells")
+
+# === Optical Telescope Barrel (pointing +Y) ===
+_scope_body = cyl(0.24, 0.92, segs=24, axis="y") | move(0, 0.86, -0.04)
+_scope_baffle = pipe(0.28, 0.21, 0.22) | rot(90, 0, 0) | move(0, 1.38, -0.04)
+_scope_mount = box(0.32, 0.28, 0.22) | move(0, 0.62, -0.04)
+optical_barrel = union([_scope_body, _scope_baffle, _scope_mount]) | mat("probe_carbon_dark", color=(0.18, 0.20, 0.24), metallic=0.58, roughness=0.40) | group("probe/optics")
+
+optical_lens = cyl(0.19, 0.04, segs=20, axis="y") | move(0, 1.28, -0.04) | mat("probe_lens_blue", color=(0.12, 0.52, 0.78), metallic=0.32, roughness=0.08, emissive=(0.04, 0.16, 0.26)) | group("probe/optics")
+
+# === Magnetometer Boom (extending -Y, angled slightly down) ===
+_boom_rod = tube([(0.0, -0.58, -0.10), (0.0, -2.55, -0.34)], r=0.028)
+_boom_tip = sphere(0.10, segs=16) | move(0.0, -2.60, -0.35)
+mag_boom = union([_boom_rod, _boom_tip]) | mat("probe_boom_alloy", color=(0.72, 0.75, 0.80), metallic=0.88, roughness=0.30) | group("probe/mag")
+
+# === Ion Thruster Bell (aft -Z) ===
+_thruster_bell = cone(0.26, 0.34, 0.32, segs=20) | move(0, 0, -0.64)
+ion_thruster = _thruster_bell | mat("probe_thruster_dark", color=(0.28, 0.31, 0.36), metallic=0.86, roughness=0.36) | group("probe/propulsion")
+ion_glow = cyl(0.24, 0.04, segs=20, axis="z") | move(0, 0, -0.78) | mat("probe_ion_glow", color=(0.22, 0.78, 1.0), metallic=0.10, roughness=0.15, emissive=(0.15, 0.65, 1.0)) | group("probe/propulsion")

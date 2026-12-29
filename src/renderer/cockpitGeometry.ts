@@ -14,7 +14,7 @@ import {
 } from 'three';
 import { applyPbrTextureSetToMaterial, PbrTextureSet } from './texturePack';
 
-export type CockpitDetailLevel = 'low' | 'balanced';
+export type CockpitDetailLevel = 'low' | 'balanced' | 'medium' | 'high';
 
 export interface CockpitBuildOptions {
   detail?: CockpitDetailLevel;
@@ -75,6 +75,22 @@ const DETAIL_PRESETS: Record<CockpitDetailLevel, DetailPreset> = {
     torusRadialSegments: 12,
     torusTubularSegments: 36,
   },
+  medium: {
+    boxSegments: 3,
+    bevelSegments: 3,
+    curveSegments: 14,
+    latheSegments: 28,
+    torusRadialSegments: 14,
+    torusTubularSegments: 42,
+  },
+  high: {
+    boxSegments: 4,
+    bevelSegments: 4,
+    curveSegments: 18,
+    latheSegments: 36,
+    torusRadialSegments: 16,
+    torusTubularSegments: 54,
+  },
 };
 
 const PALETTE = {
@@ -86,7 +102,10 @@ const PALETTE = {
 } as const;
 
 function resolveDetail(detail?: CockpitDetailLevel): CockpitDetailLevel {
-  return detail === 'low' ? 'low' : 'balanced';
+  if (detail === 'low' || detail === 'medium' || detail === 'high' || detail === 'balanced') {
+    return detail;
+  }
+  return 'balanced';
 }
 
 function clampPositive(value: number | undefined, fallback: number, min = 0.01): number {

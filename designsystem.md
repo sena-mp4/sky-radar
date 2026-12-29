@@ -1,102 +1,98 @@
-# Sky Radar — Design System (NASA-Punk Aerospace HUD)
+# Sky Radar — Design System (ARC Raiders Cassette-Futurism × NASA Mission Control)
 
-> **Diretriz Visual (Etapa 2):** Estética **NASA-Punk** tática inspirada em *Starfield* (Constellation / Frontier aerospace instrumentation) e *ARC Raiders* (painéis grafite foscos, marcação funcional em 3 faixas cromáticas, tipografia técnico-militar e cantos chanfrados a 45°), mantendo o **centro da viewport totalmente livre** para o espaço profundo e o globo/céu 3D.
+> **Diretriz Visual:** Fusão de instrumentação tática fosca (**ARC Raiders cassette-futurism**) com painéis de missão e dossiês de campo arquivísticos (**NASA Mission Control**). Chrome em obsidiana fosca com acentos funcionais em 4 bandas cromáticas, dossiês de inspeção em marfim arquivístico quente, dock inferior **mobile-first** de 5 abas e escalonamento real de efeitos por nível gráfico (`data-quality`).
 
 ---
 
-## 1. Princípios Invioláveis
+## 1. Princípios
 
-1. **Zero Sci-Fi Genérico:** Proibido roxo, azul neon borrado, gradientes arco-íris, reflexos brilhantes ou cores neon aleatórias.
-2. **Zero Blur / Vidro Embaçado:** Proibido `backdrop-filter` ou `blur()` em qualquer camada sobre o Canvas WebGL — otimizado para PCs modestos (renderização fosca de alto contraste).
-3. **Zero Bibliotecas Pesadas de CSS:** CSS puro com tokens custom properties (`:root`) e seletores leves.
-4. **Geometria Tática & Bordas Finas:** Cantos retos ou chanfrados a 45° (`clip-path`), bordas estruturais de `1px` sólido e divisórias ortogonais sem pílulas arredondadas (`999px`).
-5. **Ancoragem Perimetral:** Toda a telemetria e controles ficam ancorados nas bordas superior, inferior e laterais externas; o centro permanece desobstruído para o globo 3D e abóbada celeste.
-6. **Hardware & Canvas Light:** `MAX_DPR <= 1.5`, renderização 3D sob demanda (*dirty flag*), proibido `ctx.shadowBlur` em Canvas 2D.
+1. **Zero Sci-Fi Genérico:** Sem roxo neon, gradientes arco-íris ou reflexos artificiais. Cada cor tem função operacional clara.
+2. **Contraste de Materiais (Obsidian Chrome × Archival Ivory):**
+   - **Instrumentos / Barras / Dock:** Obsidiana fosca (`#0B0D12` / `#131720`) com bordas sólidas de `1px`.
+   - **Dossiês de Campo / Cartões de Alvo:** Papel técnico marfim arquivístico quente (`#F4EFE6` / `#EAE3D5`) com tinta escura de alto contraste para leitura confortável em campo e desktop.
+3. **Qualidade Gráfica em Níveis (`data-quality`):**
+   - `:root[data-quality='low']` **desliga completamente `backdrop-filter`** (`backdrop-filter: none`), mantendo painéis opacos rápidos.
+   - `:root[data-quality='medium']` e `:root[data-quality='high']` habilitam vidro fosco controlado nos controles flutuantes sobre o canvas WebGL.
+4. **Geometria Tática:** Cantos retos ou chanfrados a 45° (`clip-path`), bordas estruturais de `1px` sólido, `tabular-nums` em toda telemetria e divisórias ortogonais limpas.
+5. **Centro Desobstruído:** Toda telemetria e navegação ficam ancoradas nas bordas (topo, laterais ou bottom dock/sheets) deixando o centro da viewport livre para o globo 3D, sistema solar ou abóbada celeste.
+6. **Zero `ctx.shadowBlur` e Zero `style=""` inline:** Canvas 2D usa gradientes/círculos concêntricos simples; HUD aplica estilos exclusivamente via classes CSS e variáveis.
 
 ---
 
 ## 2. Paleta de Cores (Tokens CSS)
 
-### 2.1 Espaço & Superfícies Grafite Foscas
+### 2.1 Obsidian Matte Chrome (Interface Tática)
 | Token | Valor | Uso |
 | :--- | :--- | :--- |
-| `--bg-void` | `#07090D` | Fundo espacial profundo (Canvas WebGL clear color) |
-| `--surface-base` | `#0E1115` | Base grafite fosco de instrumentos e barras |
-| `--surface-panel` | `rgba(16, 20, 26, 0.94)` | Painéis ancorados, drawers e cartões de telemetria (sem blur) |
-| `--surface-module` | `#181E27` | Células métricas, botões secundários e blocos internos |
-| `--surface-hover` | `#212834` | Estado hover de controles interativos |
+| `--bg-void` | `#0B0D12` | Fundo espacial profundo e clear color base |
+| `--surface-base` | `#0E1117` | Barras estruturais e dock inferior |
+| `--surface-panel` | `#131720` | Painéis de comando, módulos táticos e menus |
+| `--surface-module` | `#1A202C` | Células métricas, botões secundários e chips |
+| `--surface-hover` | `#232B3B` | Estado hover/press de controles |
 
-### 2.2 Bordas Estruturais (1px)
+### 2.2 Warm Archival Ivory Field Dossiers (Cartões de Dossiê)
 | Token | Valor | Uso |
 | :--- | :--- | :--- |
-| `--border-subtle` | `#262E39` | Contornos de 1px de blocos e divisores internos |
-| `--border-strong` | `#3C4756` | Molduras externas, brackets de cabine e controles em foco |
-| `--border-active` | `#E85A24` | Alvo travado, modo ativo e destaque primário |
+| `--dossier-bg` | `#F4EFE6` | Fundo principal dos dossiês de alvo / fichas técnicas |
+| `--dossier-surface` | `#EAE3D5` | Faixas de seção, tabelas de efemérides e badges internos |
+| `--dossier-border` | `#C8BFA8` | Bordas de `1px` e divisórias arquivísticas |
+| `--dossier-ink` | `#16191F` | Títulos e valores numéricos de alta legibilidade |
+| `--dossier-muted` | `#5B5E65` | Metadados, unidades e notas de catálogo |
 
-### 2.3 Tipografia & Branco Osso
+### 2.3 Faixa Espectral ARC de 4 Bandas (`.arc-stripe`)
+Aplicada como assinatura de `3px`–`4px` no topo dos painéis de sistema, módulos ativos e cabeçalhos de dossiê:
+
+| Banda | Hex | Proporção | Papel Funcional |
+| :--- | :--- | :--- | :--- |
+| **Cyan** | `#00B4D8` | `25%` | Sensores orbitais, telemetria, retículo interno |
+| **Teal** | `#2EC4B6` | `25%` | Status nominal ao vivo (`AO VIVO`), ISS, bússola |
+| **Safety Yellow** | `#FFC400` | `25%` | **CTAs primários**, modo simulação, destaques de ação |
+| **NASA Orange** | `#E85A24` | `25%` | Cardeal Norte (`N`), PHA / alerta, Target Lock |
+
+### 2.4 Bordas & Textos (Tema Escuro Padrão)
 | Token | Valor | Uso |
 | :--- | :--- | :--- |
-| `--text-primary` | `#EAE6DC` | Branco osso quente — títulos, valores principais e cardeais |
-| `--text-secondary` | `#A2A9B0` | Rótulos técnicos, unidades e botões inativos |
-| `--text-muted` | `#6C747E` | Micro-metadados, grades secundárias e créditos |
-
-### 2.4 Faixa de Sinalização ARC Raiders & NASA Orange
-| Token | Valor | Uso |
-| :--- | :--- | :--- |
-| `--signal-cyan` | `#1FC8D4` | Faixa 1 (telemetria de sensores, retículo interno, marcadores orbitais) |
-| `--signal-amber` | `#E8B024` | Faixa 2 (asteroides nominais, alertas moderados, modo simulação) |
-| `--signal-orange` | `#E85A24` | Faixa 3 / **NASA International Orange** (ação primária, North, PHA, Target Lock) |
-| `--signal-green` | `#2ECC8F` | Status nominal ao vivo (`AO VIVO`), telemetria ISS |
-
-#### Faixa Tríplice de Sinalização (`.arc-stripe`)
-Aplicada no topo do módulo identificador (canto superior esquerdo), na barra de modo ativo e nos cabeçalhos dos painéis táticos:
-- Altura fixa: `3px` contínuos segmentados em `40% Ciano (#1FC8D4)` · `30% Âmbar (#E8B024)` · `30% Laranja NASA (#E85A24)`.
+| `--border-subtle` | `#262E3D` | Divisores internos de `1px` |
+| `--border-strong` | `#3D485C` | Molduras externas e estados em foco |
+| `--text-primary` | `#F0ECE1` | Branco osso quente para títulos e valores |
+| `--text-secondary` | `#A5ADBA` | Rótulos técnicos e unidades |
+| `--text-muted` | `#6E7785` | Créditos, legendas e grades secundárias |
 
 ---
 
-## 3. Tipografia Técnica (Google Fonts)
+## 3. Os 3 Temas (`data-theme`)
 
-Carregamento estático via Google Fonts com fallback de sistema e `font-variant-numeric: tabular-nums` obrigatório para toda telemetria:
+1. **`dark` (Padrão):** Obsidian Matte Chrome (`#0B0D12` / `#131720`) + Warm Archival Ivory nos dossiês de alvo (`#F4EFE6` / `#EAE3D5`) + CTAs em Safety Yellow (`#FFC400`).
+2. **`light` (`:root[data-theme='light']`):** Modo estação diurna/arquivística de alto contraste em tons de papel técnico (`#F4EFE6` / `#EAE3D5`) com tipografia obsidiana (`#16191F`) e acentos em Laranja NASA e Cyan escuro.
+3. **`night` (`:root[data-theme='night']`):** Modo astronomia de campo (preservação de visão noturna), reduzindo drasticamente emissões de azul/verde e convertendo chrome, dossiês e acentos para tons de vermelho escuro e âmbar suave.
 
-- **Display / Títulos / Comandos (`--font-display`):** `'Chakra Petch', 'Segoe UI', system-ui, sans-serif` (pesos `500`, `600`, `700`), sempre em `uppercase` com tracking técnico (`0.06em` a `0.12em`).
+---
+
+## 4. Tipografia Técnica
+
+Carregada via Google Fonts (liberada na CSP para `https://fonts.googleapis.com` e `https://fonts.gstatic.com`) com fallbacks de sistema:
+
+- **Display / Comandos (`--font-display`):** `'Chakra Petch', 'Segoe UI', system-ui, sans-serif` (pesos `500`, `600`, `700`), `uppercase` com letter-spacing entre `0.06em` e `0.12em`.
 - **Telemetria / Coordenadas / Relógios (`--font-mono`):** `'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace` (pesos `400`, `500`, `600`, `700`), com `font-variant-numeric: tabular-nums`.
 
 ---
 
-## 4. Geometria Chanfrada & Micro-Componentes
+## 5. Escalonamento de Vidro por `data-quality`
 
-- **Chanfros 45° (`.chamfer-panel`, `.chamfer-btn`):** Corte de `8px` ou `10px` via `clip-path: polygon(...)` com contorno técnico de `1px` (implementado por camada externa `--border-strong` + conteúdo interno `--surface-panel` ou borda reta `1px` com cantoneiras SVG/CSS, evitando artefatos de antialiasing pesado).
-- **Retículo Técnico SVG (`#target-reticle`):**
-  - 4 cantoneiras chanfradas externas em `#E85A24` (ou `#2ECC8F` para ISS).
-  - Anel interno segmentado de `1px` em `#1FC8D4` mantendo o núcleo livre para ver o astro.
-  - Rótulo lateral em `JetBrains Mono` (`TRK // NOME` + `ALT / AZ`).
-- **Slider Temporal Graduado:** Trilho metálico fino com régua de graduação (`-12H`, `-6H`, `0`, `+6H`, `+12H`), marcações verticais (`1px`) e cursor retangular chanfrado em Laranja NASA.
-
----
-
-## 5. Arquitetura Espacial da Tela (Ancoragem nas Bordas)
-
-1. **Topo Esquerdo — Identificador do Sistema & Observador:**
-   - Faixa ARC Raiders no topo.
-   - Emblema radar + `SKY RADAR` + código `SYS-02` + relógio em tempo real (`JetBrains Mono`) + indicador `AO VIVO` / `SIM`.
-   - Gatilho compacto de cidade e coordenadas geodésicas (`LAT / LON`).
-2. **Topo Centro — Fita de Voo / Atitude (Compacta):**
-   - No modo **Órbita:** `ORB-DECK` · coordenadas sub-satélite da câmera · altitude orbital em km · status de travamento (`TRK: STBY` / `TRK: LOCKED`).
-   - No modo **Superfície:** `OBS-GND` · rumo/azimute atual + cardeal · elevação · FOV.
-3. **Topo Direito — Seletor de Modo & Camadas Táticas:**
-   - Seletor proeminente de modo entre **`ÓRBITA`** e **`SUPERFÍCIE`** com indicador ativo em faixa laranja/ciano.
-   - Botões táticos integrados: **`CONSTELAÇÕES`**, **`GRADE`**, **`NOMES`**, **`ASTEROIDES`** (com contador), **`ISS`** (com LED de status) e **`RESET`**.
-4. **Lateral Esquerda — Cartão Compacto do Alvo & Computador de Nave (Modo Órbita):**
-   - Ao selecionar planeta, estrela, Lua, Sol, ISS ou asteroide, exibe card compacto lateral ancorado à esquerda com telemetria em `JetBrains Mono`.
-   - No modo **Órbita**, assume o formato **`NAV-COMP // TARGET LOCK`** da interface de nave da NASA, incluindo tempo-luz estimado e comandos diretos de navegação (`VER NA SUPERFÍCIE`, `ALINHAR ÓRBITA`).
-5. **Moldura de Nave (Exclusiva do Modo Órbita):**
-   - Cantoneiras perimetrais de cúpula orbital, escalas verticais de pitch nas extremidades laterais (desktop) e faixa inferior discreta de barramento da nave (`SYS: NOMINAL · PROP: STBY · NEO: TRK`), mantendo o globo 3D inteiramente visível no centro.
-6. **Rodapé — Barra Tática de Controle Temporal:**
-   - Status `[●] TEMPO REAL` / `[◆] SIMULAÇÃO`, deslocamento `ΔT`, relógio completo, botão **`AGORA`** proeminente, botões de passo (`-1D`, `-1H`, `+1H`, `+1D`), slider graduado e linha discreta de créditos legais.
+| Perfil | `data-quality` | `backdrop-filter` | Aparência |
+| :--- | :--- | :--- | :--- |
+| **LOW** | `data-quality="low"` | `none` | Painéis sólidos/opacos (zero custo de composição) |
+| **MEDIUM** | `data-quality="medium"` | `blur(8px) saturate(110%)` | Vidro fosco leve sobre o canvas WebGL |
+| **HIGH** | `data-quality="high"` | `blur(14px) saturate(125%)` | Vidro translúcido nítido com bordas refinadas |
 
 ---
 
-## 6. Mapeamento 3D & Asteroides em Tempo Real
+## 6. Arquitetura Mobile-First (5-Tab Thumb Dock)
 
-- **Asteroides em Tempo Real:** O módulo puro `src/astronomy/asteroidMath.ts` calcula continuamente a posição orbital e topocêntrica determinística dos NEOs carregados de `public/data/asteroids.json` em função do relógio atual (ou slider de tempo), exibindo marcadores low-poly em Laranja NASA (PHA) e Âmbar (NEO nominal) + arcos de trajetória em um único `LineSegments` no modo Órbita e alvos clicáveis no céu no modo Superfície.
-- **Paleta 3D Harmonizada:** Terra em grafite marinho escuro com terminador solar e borda Fresnel ciano (`#1FC8D4`), costas em `#22C3C8`, horizonte em `#1FC8D4` e cardeal Norte (`N`) em Laranja NASA (`#E85A24`).
+No mobile (e como navegação rápida ancorada no rodapé em telas menores), a operação acontece pelo **Thumb Dock de 5 abas** respeitando `env(safe-area-inset-bottom)`:
+
+1. **Explorar (View / Câmera):** alternância entre **Órbita**, **Sistema Solar** e **Superfície**, além de reset de câmera e bússola.
+2. **Camadas (Layers):** constelações, grade equatorial/alt-az, rótulos, asteroides, ISS e objetos de céu profundo.
+3. **Tempo (Timeline):** relógio ao vivo, deslocamento `ΔT`, atalhos de eventos (`Pôr do Sol`, `Noite Astronômica`, `Meia-Noite`, `Nascer do Sol`, `Lua Cheia`), passos `-1D/-1H/+1H/+1D`, slider e botão **AGORA** em Safety Yellow (`#FFC400`).
+4. **Alvo (Dossiê):** ficha de campo em estilo **Warm Archival Ivory** com dados físicos, efemérides de 24h, curva de altitude e comandos de navegação/travamento.
+5. **Sistema (Ajustes):** seletor de **Qualidade Gráfica (`LOW` / `MEDIUM` / `HIGH`)**, seletor de **Tema (`dark` / `light` / `night`)**, cidade/coordenadas do observador, geolocalização local e créditos legais.

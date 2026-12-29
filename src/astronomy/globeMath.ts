@@ -4,7 +4,7 @@ import { ObserverLocation } from './skyMath';
 const DEG2RAD = Math.PI / 180;
 const RAD2DEG = 180 / Math.PI;
 
-export type CameraMode = 'orbit' | 'surface';
+export type CameraMode = 'orbit' | 'solar' | 'surface';
 
 export interface Vec3 {
   x: number;

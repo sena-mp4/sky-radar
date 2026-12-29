@@ -23,10 +23,13 @@ function collectSrcFiles(dir: string): string[] {
 }
 
 describe('Static Performance, Relative Paths & Workflow Audit', () => {
-  it('forbids backdrop-filter in CSS and shadowBlur in src/', () => {
+  it('enforces tiered quality CSS (no backdrop-filter on low), 3 themes, and no shadowBlur in src/', () => {
     const css = fs.readFileSync(path.resolve('src/style.css'), 'utf8');
-    expect(css).not.toMatch(/backdrop-filter/i);
+    expect(css).toContain(":root[data-quality='low']");
+    const lowBlock = /:root\[data-quality='low'\][\s\S]*?\}/.exec(css)?.[0] ?? '';
+    expect(lowBlock).toMatch(/backdrop-filter\s*:\s*none/i);
     expect(css).toContain(":root[data-theme='light']");
+    expect(css).toContain(":root[data-theme='night']");
 
     for (const file of collectSrcFiles(path.resolve('src'))) {
       const content = fs.readFileSync(file, 'utf8');

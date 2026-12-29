@@ -1,0 +1,59 @@
+# Astronomical Observatory Dome — Sculta-Pipe CAD Model
+# Grounded at Z=0: base pad, cylindrical drum with pilasters, hemispherical dome with open slit, telescope, telemetry radar dish
+
+# === Base Concrete Pad (grounded at z=0) ===
+_pad_main = cyl(2.65, 0.24, segs=12, axis="z") | bevel(top_rim, 0.04, 1) | align_z0(0)
+_pad_apron = box(1.35, 1.15, 0.16) | move(0, -2.32, 0.08)
+base_pad = union([_pad_main, _pad_apron]) | mat("obs_concrete_pad", color=(0.56, 0.57, 0.59), metallic=0.08, roughness=0.82) | group("observatory/base")
+
+# === Cylindrical Observatory Drum ===
+_drum_core = cyl(1.68, 1.85, segs=32, axis="z") | move(0, 0, 1.16)
+_drum_collar = pipe(1.80, 1.56, 0.18) | move(0, 0, 2.08)
+_entry_vestibule = box(0.92, 0.78, 1.12) | bevel(top_rim, 0.03, 1) | move(0, -1.78, 0.80)
+obs_drum = union([_drum_core, _drum_collar, _entry_vestibule]) | mat("obs_drum_ivory", color=(0.90, 0.87, 0.81), metallic=0.12, roughness=0.58) | group("observatory/drum")
+
+# Structural vertical pilasters around drum (instanced)
+_pilaster = box(0.14, 0.16, 1.72) | bevel(all, 0.015, 1) | mat("obs_pilaster_slate", color=(0.44, 0.47, 0.52), metallic=0.45, roughness=0.48)
+_pil_angles = [i * 45 for i in range(8) if i != 6]
+_pil_pos = [(1.68 * cos(a * pi / 180), 1.68 * sin(a * pi / 180), 1.14) for a in _pil_angles]
+_pil_rot = [(0, 0, a) for a in _pil_angles]
+drum_pilasters = inst(_pilaster, at=_pil_pos, rot=_pil_rot, group="observatory/drum", name="pilaster")
+
+# Entry door inset panel
+entry_door = box(0.46, 0.06, 0.78) | move(0, -2.18, 0.64) | mat("obs_door_steel", color=(0.24, 0.28, 0.34), metallic=0.72, roughness=0.38) | group("observatory/drum")
+
+# === Hemispherical Rotating Dome with Open Observing Slit ===
+_dome_outer = sphere(1.72, segs=36, rings=20) | move(0, 0, 2.12)
+_dome_cut_bot = box(4.2, 4.2, 2.2) | move(0, 0, 1.02)
+_dome_hemi = _dome_outer | cut(_dome_cut_bot)
+_dome_cavity = sphere(1.56, segs=32, rings=18) | move(0, 0, 2.12)
+_slit_cut = box(0.68, 2.25, 2.10) | move(0, 1.05, 3.05)
+
+obs_dome = _dome_hemi | cut(_dome_cavity) | cut(_slit_cut) | mat("obs_dome_silver", color=(0.82, 0.85, 0.89), metallic=0.78, roughness=0.28) | group("observatory/dome")
+
+# Raised shutter arch ribs flanking the open slit (curved to follow dome radius)
+_rib_l = arc_tube(center=(0, 0, 2.12), rx=1.74, rz=1.74, start=0, end=86, r=0.055) | rot(0, 0, 90) | move(-0.36, 0, 0)
+_rib_r = arc_tube(center=(0, 0, 2.12), rx=1.74, rz=1.74, start=0, end=86, r=0.055) | rot(0, 0, 90) | move( 0.36, 0, 0)
+_dome_trim = pipe(1.78, 1.62, 0.10) | move(0, 0, 2.16)
+dome_ribs = union([_rib_l, _rib_r, _dome_trim]) | mat("obs_trim_dark", color=(0.30, 0.34, 0.40), metallic=0.84, roughness=0.34) | group("observatory/dome")
+
+# === Internal Telescope Barrel Peeking Through Slit ===
+_tel_tube = cyl(0.24, 1.55, segs=20, axis="z") | rot(-48, 0, 0) | move(0, 0.58, 2.86)
+_tel_collar = pipe(0.28, 0.21, 0.12) | rot(-48, 0, 0) | move(0, 1.12, 3.36)
+telescope = union([_tel_tube, _tel_collar]) | mat("obs_scope_charcoal", color=(0.16, 0.18, 0.22), metallic=0.68, roughness=0.36) | group("observatory/telescope")
+
+# === Secondary Telemetry Radar Dish on Side Mast ===
+_radar_mast = cyl(0.08, 1.28, segs=14, axis="z") | move(1.98, 0.72, 0.88)
+_radar_base = cyl(0.22, 0.16, segs=12, axis="z") | move(1.98, 0.72, 0.32)
+radar_mast = union([_radar_mast, _radar_base]) | mat("obs_mast_metal", color=(0.58, 0.62, 0.68), metallic=0.82, roughness=0.36) | group("observatory/radar")
+
+_radar_profile = [
+  (0.0, 0.0), (0.14, 0.015), (0.28, 0.055), (0.40, 0.12), (0.46, 0.18),
+  (0.44, 0.20), (0.37, 0.14), (0.25, 0.075), (0.12, 0.035), (0.0, 0.025)
+]
+_radar_dish = revolve(_radar_profile, segs=24) | rot(-55, 0, 25) | move(1.98, 0.72, 1.56)
+_radar_feed = cyl(0.025, 0.24, segs=10, axis="z") | rot(-55, 0, 25) | move(2.03, 0.88, 1.66)
+radar_dish = union([_radar_dish, _radar_feed]) | mat("obs_radar_white", color=(0.93, 0.92, 0.90), metallic=0.18, roughness=0.38) | group("observatory/radar")
+
+# === Dome Apex Aviation Beacon (seated on solid dome behind slit) ===
+apex_beacon = sphere(0.065, segs=12) | move(0, -0.34, 3.84) | mat("obs_beacon_amber", color=(0.95, 0.45, 0.14), metallic=0.10, roughness=0.20, emissive=(0.95, 0.32, 0.08)) | group("observatory/dome")

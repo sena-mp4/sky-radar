@@ -1,37 +1,37 @@
 # Modelos 3D Locais (`public/models/`)
 
-Esta pasta armazena modelos 3D opcionais e compactos em formato `.glb` (glTF binário) para futuras expansões do **Sky Radar**, mantendo a arquitetura 100% estática para GitHub Pages e otimizada para PCs modestos.
+Esta pasta armazena os modelos 3D CAD compactos em formato `.glb` (glTF 2.0 binário) usados pelo **Sky Radar**, gerados localmente com a suíte **wrong-nebula / Sculta** (sem Blender) a partir dos scripts em `scripts/models/*.sculta`.
 
-## Como registrar um modelo `.glb`
-1. Coloque o arquivo `.glb` em `public/models/` (preferencialmente geometria *low-poly* limpa e sem texturas gigantes embutidas).
-2. Registre a entrada no manifesto [manifest.json](./manifest.json) utilizando caminhos relativos compatíveis com `base: './'` no GitHub Pages:
-   ```json
-   {
-     "version": 1,
-     "models": {
-       "shuttleProbe": {
-         "url": "./models/shuttle-probe.glb",
-         "material": "cockpitHull"
-       }
-     }
-   }
-   ```
+Todos os caminhos no manifesto são estritamente relativos (`./models/<nome>.glb`) para compatibilidade com `base: './'` no GitHub Pages e com a CSP estrita de produção.
 
-## Pareamento com Texturas PBR (`./textures/*.png`)
-Para economizar memória de GPU e evitar assets pesados, os modelos `.glb` podem ser pareados em tempo de execução no Three.js com os mapas PBR 512×512 pré-gerados localmente em `public/textures/` (descritos em [../textures/manifest.json](../textures/manifest.json)):
+## Modelos registrados (`manifest.json`)
 
-- `asteroidSilicate` → `./textures/asteroid-silicate.png` (`map`), `./textures/asteroid-silicate-normal.png` (`normalMap`), `./textures/asteroid-silicate-roughness.png` (`roughnessMap`)
-- `asteroidMetallic` → `./textures/asteroid-metallic.png`, `./textures/asteroid-metallic-normal.png`, `./textures/asteroid-metallic-roughness.png`
-- `asteroidCarbon` → `./textures/asteroid-carbon.png`, `./textures/asteroid-carbon-normal.png`, `./textures/asteroid-carbon-roughness.png`
-- `cockpitHull` → `./textures/cockpit-hull.png`, `./textures/cockpit-hull-normal.png`, `./textures/cockpit-hull-roughness.png`
-- `ceramicPanel` → `./textures/ceramic-panel.png`, `./textures/ceramic-panel-normal.png`, `./textures/ceramic-panel-roughness.png`
+| Chave | Arquivo | Script fonte | Descrição |
+| --- | --- | --- | --- |
+| `issStation` | `./models/iss-station.glb` | `scripts/models/iss-station.sculta` | Estação Espacial Internacional com pilha pressurizada, cúpula, nó radial, treliça principal, juntas SARJ, 8 painéis solares, radiadores térmicos e antena de comunicação. |
+| `deepSpaceProbe` | `./models/deep-space-probe.glb` | `scripts/models/deep-space-probe.sculta` | Sonda de espaço profundo com barramento hexagonal em folha dourada MLI, antena parabólica HGA com tripé, duas asas solares, telescópio óptico, magnetômetro e propulsor iônico. |
+| `observatoryDome` | `./models/observatory-dome.glb` | `scripts/models/observatory-dome.sculta` | Observatório astronômico com base chanfrada, tambor cilíndrico com pilastras, cúpula hemisférica com fenda aberta e arcos curvos, telescópio interno e radar de telemetria. |
 
-Ao atualizar ou regenerar as texturas locais, execute:
-```bash
-npm run generate-textures
+## Como regenerar os modelos
+
+Com `sculta.exe` instalado no `PATH` (ex.: `C:\Users\casa\.local\bin`):
+
+```powershell
+sculta.exe eval --strict --scene --out public/models/iss-station.glb scripts/models/iss-station.sculta
+sculta.exe eval --strict --scene --out public/models/deep-space-probe.glb scripts/models/deep-space-probe.sculta
+sculta.exe eval --strict --scene --out public/models/observatory-dome.glb scripts/models/observatory-dome.sculta
 ```
 
-## Diretrizes de Performance
-- Manter malhas leves (*low-poly*), sem sombras dinâmicas (`shadowMap.enabled = false`) e sem pós-processamento.
-- Reutilizar as texturas `<= 512 px` de `./textures/*.png` em vez de embutir mapas 2K/4K dentro do `.glb`.
-- Sempre chamar `.dispose()` em geometrias, materiais e texturas ao descartar cenas.
+Para gerar prévias de verificação visual (4 vistas em PNG):
+
+```powershell
+sculta.exe render --scene --view quad --size 768 --aa --out preview-iss.png scripts/models/iss-station.sculta
+```
+
+## Requisitos de segurança e desempenho
+
+- Caminhos estritamente relativos `./models/<nome-seguro>.glb`, sem `..`, esquemas externos ou URLs absolutas.
+- Tamanho alvo abaixo de `400 KB` (limite estrito de teste: `< 500 KB` cada) e cabeçalho glTF 2.0 binário válido (`glTF`).
+- Malhas estáticas com materiais PBR compactos embutidos e reutilização via instâncias (`inst()`).
+- Sempre contar com fallback procedural em `src/renderer/spacecraftModels.ts` para uso offline ou erro de carregamento.
+- Chamar `ModelPackManager.dispose()` ao desmontar a cena para liberar geometrias, materiais e texturas.

@@ -119,7 +119,7 @@ describe('asteroidMath & NASA-Punk compliance', () => {
     expect(formatLightTime(-1)).toBe('--');
   });
 
-  it('enforces NASA-Punk designsystem.md, zero-blur CSS, and CSP constraints', () => {
+  it('enforces designsystem.md tokens, tiered quality CSS, themes, and CSP constraints', () => {
     const dsPath = path.resolve('designsystem.md');
     expect(fs.existsSync(dsPath)).toBe(true);
     const dsContent = fs.readFileSync(dsPath, 'utf8');
@@ -128,8 +128,10 @@ describe('asteroidMath & NASA-Punk compliance', () => {
     expect(dsContent).toContain('JetBrains Mono');
 
     const cssContent = fs.readFileSync(path.resolve('src/style.css'), 'utf8');
-    expect(cssContent).not.toMatch(/backdrop-filter/i);
-    expect(cssContent).not.toMatch(/\bblur\s*\(/i);
+    expect(cssContent).toContain(":root[data-quality='low']");
+    expect(cssContent).toMatch(/backdrop-filter\s*:\s*none/i);
+    expect(cssContent).toContain(":root[data-theme='light']");
+    expect(cssContent).toContain(":root[data-theme='night']");
 
     const hudContent = fs.readFileSync(path.resolve('src/ui/hud.ts'), 'utf8');
     expect(hudContent).not.toMatch(/\sstyle="/i);

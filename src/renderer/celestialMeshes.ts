@@ -10,7 +10,7 @@ import {
 } from 'three';
 import { applyPbrTextureSetToMaterial, PbrTextureSet } from './texturePack';
 
-export type MeshQualityPreset = 'low' | 'balanced';
+export type MeshQualityPreset = 'low' | 'balanced' | 'medium' | 'high';
 
 export type AsteroidMineralClass = 'silicate' | 'metallic' | 'carbon';
 
@@ -40,52 +40,83 @@ export const CELESTIAL_SEGMENT_BUDGET: Record<
   Earth: {
     low: { widthSegments: 24, heightSegments: 16 },
     balanced: { widthSegments: 40, heightSegments: 28 },
+    medium: { widthSegments: 48, heightSegments: 32 },
+    high: { widthSegments: 64, heightSegments: 44 },
   },
   Sun: {
     low: { widthSegments: 20, heightSegments: 14 },
     balanced: { widthSegments: 32, heightSegments: 22 },
+    medium: { widthSegments: 40, heightSegments: 28 },
+    high: { widthSegments: 56, heightSegments: 38 },
   },
   Jupiter: {
     low: { widthSegments: 20, heightSegments: 14 },
     balanced: { widthSegments: 32, heightSegments: 22 },
+    medium: { widthSegments: 40, heightSegments: 28 },
+    high: { widthSegments: 56, heightSegments: 38 },
   },
   Saturn: {
     low: { widthSegments: 20, heightSegments: 14 },
     balanced: { widthSegments: 32, heightSegments: 22 },
+    medium: { widthSegments: 40, heightSegments: 28 },
+    high: { widthSegments: 56, heightSegments: 38 },
   },
   Moon: {
     low: { widthSegments: 18, heightSegments: 12 },
     balanced: { widthSegments: 28, heightSegments: 20 },
+    medium: { widthSegments: 36, heightSegments: 24 },
+    high: { widthSegments: 44, heightSegments: 32 },
   },
   Mercury: {
     low: { widthSegments: 18, heightSegments: 12 },
     balanced: { widthSegments: 28, heightSegments: 20 },
+    medium: { widthSegments: 36, heightSegments: 24 },
+    high: { widthSegments: 44, heightSegments: 32 },
   },
   Venus: {
     low: { widthSegments: 18, heightSegments: 12 },
     balanced: { widthSegments: 28, heightSegments: 20 },
+    medium: { widthSegments: 36, heightSegments: 24 },
+    high: { widthSegments: 44, heightSegments: 32 },
   },
   Mars: {
     low: { widthSegments: 18, heightSegments: 12 },
     balanced: { widthSegments: 28, heightSegments: 20 },
+    medium: { widthSegments: 36, heightSegments: 24 },
+    high: { widthSegments: 44, heightSegments: 32 },
   },
   Uranus: {
     low: { widthSegments: 18, heightSegments: 12 },
     balanced: { widthSegments: 28, heightSegments: 20 },
+    medium: { widthSegments: 36, heightSegments: 24 },
+    high: { widthSegments: 44, heightSegments: 32 },
   },
   Neptune: {
     low: { widthSegments: 18, heightSegments: 12 },
     balanced: { widthSegments: 28, heightSegments: 20 },
+    medium: { widthSegments: 36, heightSegments: 24 },
+    high: { widthSegments: 44, heightSegments: 32 },
   },
   saturnRing: {
     low: { widthSegments: 28, heightSegments: 1 },
     balanced: { widthSegments: 48, heightSegments: 2 },
+    medium: { widthSegments: 64, heightSegments: 3 },
+    high: { widthSegments: 96, heightSegments: 4 },
   },
   skyDome: {
     low: { widthSegments: 20, heightSegments: 12 },
     balanced: { widthSegments: 32, heightSegments: 20 },
+    medium: { widthSegments: 36, heightSegments: 24 },
+    high: { widthSegments: 48, heightSegments: 32 },
   },
 };
+
+function resolvePreset(preset?: MeshQualityPreset): MeshQualityPreset {
+  if (preset === 'low' || preset === 'medium' || preset === 'high' || preset === 'balanced') {
+    return preset;
+  }
+  return 'balanced';
+}
 
 const ALL_BODY_IDS: readonly CelestialBodyMeshId[] = [
   'Earth',
@@ -207,8 +238,8 @@ interface CraterSpec {
 export function createOrganicAsteroidGeometry(
   options: AsteroidGeometryOptions = {},
 ): BufferGeometry {
-  const preset: MeshQualityPreset = options.preset === 'low' ? 'low' : 'balanced';
-  const defaultDetail = preset === 'low' ? 1 : 2;
+  const preset: MeshQualityPreset = resolvePreset(options.preset);
+  const defaultDetail = preset === 'low' ? 1 : preset === 'high' ? 3 : 2;
   const rawDetail =
     typeof options.detail === 'number' && Number.isFinite(options.detail)
       ? Math.round(options.detail)
@@ -364,7 +395,7 @@ function createAsteroidMaterial(
 export function createAsteroidVariantBank(
   options: AsteroidBankOptions = {},
 ): AsteroidVariantBank {
-  const preset: MeshQualityPreset = options.preset === 'low' ? 'low' : 'balanced';
+  const preset: MeshQualityPreset = resolvePreset(options.preset);
   const variantCount =
     typeof options.variantCount === 'number' && Number.isFinite(options.variantCount)
       ? clamp(Math.round(options.variantCount), 1, 16)
@@ -460,7 +491,7 @@ export function createPlanetSphereGeometry(
 ): SphereGeometry {
   const safeRadius =
     typeof radius === 'number' && Number.isFinite(radius) && radius > 0 ? radius : 1;
-  const budget = CELESTIAL_SEGMENT_BUDGET[bodyId][preset];
+  const budget = CELESTIAL_SEGMENT_BUDGET[bodyId][resolvePreset(preset)];
   return new SphereGeometry(safeRadius, budget.widthSegments, budget.heightSegments);
 }
 
@@ -480,7 +511,7 @@ export function createPlanetaryRingGeometry(
     typeof outerRadius === 'number' && Number.isFinite(outerRadius) ? outerRadius : safeInner + 1;
   const safeOuter = Math.max(safeInner + 0.01, rawOuter);
 
-  const budget = CELESTIAL_SEGMENT_BUDGET.saturnRing[preset];
+  const budget = CELESTIAL_SEGMENT_BUDGET.saturnRing[resolvePreset(preset)];
   const geo = new RingGeometry(safeInner, safeOuter, budget.widthSegments, budget.heightSegments);
 
   const posAttr = geo.getAttribute('position');
@@ -507,12 +538,23 @@ export function createPlanetaryRingGeometry(
 }
 
 /**
+ * Creates a Uranus ring geometry with radial UVs [0..1] from inner to outer radius.
+ */
+export function createUranusRingGeometry(
+  innerRadius: number,
+  outerRadius: number,
+  preset: MeshQualityPreset = 'balanced',
+): RingGeometry {
+  return createPlanetaryRingGeometry(innerRadius, outerRadius, resolvePreset(preset));
+}
+
+/**
  * Builds a shared catalog of balanced-segment sphere and ring geometries for the solar system.
  */
 export function createCelestialMeshCatalog(
   options: CelestialMeshCatalogOptions = {},
 ): CelestialMeshCatalog {
-  const preset: MeshQualityPreset = options.preset === 'low' ? 'low' : 'balanced';
+  const preset: MeshQualityPreset = resolvePreset(options.preset);
   const unitRadius =
     typeof options.unitRadius === 'number' && Number.isFinite(options.unitRadius) && options.unitRadius > 0
       ? options.unitRadius

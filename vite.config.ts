@@ -28,4 +28,30 @@ function productionCspPlugin(): Plugin {
 export default defineConfig({
   base: './',
   plugins: [productionCspPlugin()],
+  build: {
+    chunkSizeWarningLimit: 650,
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            {
+              name: 'three-core',
+              test: /node_modules[\\/]three[\\/](build|src)[\\/]/,
+              priority: 20,
+            },
+            {
+              name: 'three-addons',
+              test: /node_modules[\\/]three[\\/]examples[\\/]/,
+              priority: 15,
+            },
+            {
+              name: 'astronomy-engine',
+              test: /node_modules[\\/]astronomy-engine[\\/]/,
+              priority: 10,
+            },
+          ],
+        },
+      },
+    },
+  },
 });

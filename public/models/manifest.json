@@ -1,4 +1,26 @@
 {
   "version": 1,
-  "models": {}
+  "models": {
+    "issStation": {
+      "url": "./models/iss-station.glb",
+      "label": "Estação Espacial Internacional (ISS)",
+      "description": "Modelo CAD Sculta com módulos pressurizados, cúpula, treliça principal, 8 painéis solares e radiadores térmicos.",
+      "material": "cockpitHull",
+      "scale": 1
+    },
+    "deepSpaceProbe": {
+      "url": "./models/deep-space-probe.glb",
+      "label": "Sonda de Espaço Profundo",
+      "description": "Modelo CAD Sculta com barramento hexagonal em folha dourada MLI, antena parabólica HGA, asas solares, telescópio óptico e mastro magnetômetro.",
+      "material": "cockpitHull",
+      "scale": 1
+    },
+    "observatoryDome": {
+      "url": "./models/observatory-dome.glb",
+      "label": "Observatório Astronômico",
+      "description": "Modelo CAD Sculta com base de concreto, tambor cilíndrico com pilastras, cúpula metálica com fenda aberta, telescópio interno e antena de telemetria.",
+      "material": "ceramicPanel",
+      "scale": 1
+    }
+  }
 }

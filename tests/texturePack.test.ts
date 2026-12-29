@@ -93,21 +93,45 @@ describe('Texture Pack Manifest & On-Disk 512x512 PNG Assets', () => {
     }
   });
 
-  it('verifies public/models/manifest.json exists and matches expected schema', () => {
+  it('verifies public/models/manifest.json registers valid relative glTF 2.0 .glb assets', () => {
     const modelsManifestPath = path.resolve('public/models/manifest.json');
     expect(fs.existsSync(modelsManifestPath)).toBe(true);
 
     const parsed = JSON.parse(fs.readFileSync(modelsManifestPath, 'utf8')) as {
       version: number;
-      models: Record<string, unknown>;
+      models: Record<string, { url: string; label?: string; material?: string; scale?: number }>;
     };
     expect(parsed.version).toBe(1);
-    expect(parsed.models).toEqual({});
+
+    const expectedEntries: Record<string, string> = {
+      issStation: './models/iss-station.glb',
+      deepSpaceProbe: './models/deep-space-probe.glb',
+      observatoryDome: './models/observatory-dome.glb',
+    };
+    expect(Object.keys(parsed.models).sort()).toEqual(Object.keys(expectedEntries).sort());
+
+    const modelsRoot = path.resolve('public/models');
+    for (const [key, expectedUrl] of Object.entries(expectedEntries)) {
+      const entry = parsed.models[key];
+      expect(entry).toBeDefined();
+      expect(entry.url).toBe(expectedUrl);
+      expect(entry.url).toMatch(/^\.\/models\/[a-z0-9-]+\.glb$/);
+
+      const diskPath = path.resolve('public', entry.url);
+      expect(diskPath.startsWith(modelsRoot + path.sep)).toBe(true);
+      expect(fs.existsSync(diskPath)).toBe(true);
+
+      const buf = fs.readFileSync(diskPath);
+      expect(buf.length).toBeGreaterThan(20);
+      expect(buf.length).toBeLessThan(500 * 1024);
+      expect(buf.subarray(0, 4).toString('ascii')).toBe('glTF');
+      expect(buf.readUInt32LE(4)).toBe(2);
+    }
   });
 
   it('verifies public/sw.js bumps cache version and tracks texture/model manifests', () => {
     const swContent = fs.readFileSync(path.resolve('public/sw.js'), 'utf8');
-    expect(swContent).toContain("CACHE_NAME = 'sky-radar-v3'");
+    expect(swContent).toContain("CACHE_NAME = 'sky-radar-v4'");
     expect(swContent).toContain('./textures/manifest.json');
     expect(swContent).toContain('./models/manifest.json');
   });
