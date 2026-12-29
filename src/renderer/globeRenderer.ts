@@ -13,6 +13,7 @@ import {
   Float32BufferAttribute,
   Group,
   HemisphereLight,
+  InstancedMesh,
   Line,
   LineBasicMaterial,
   LineLoop,
@@ -41,7 +42,25 @@ import {
   DeepSkyObject,
   generateMilkyWaySamples,
 } from '../astronomy/deepSkyCatalog';
-import { FlightCameraState, getFlightBasis } from '../astronomy/flightMath';
+import {
+  EARTH_LANDMARKS,
+  EarthLandmarkCategory,
+  filterVisibleEarthLandmarks,
+} from '../astronomy/earthLandmarks';
+import {
+  computeThirdPersonChaseCamera,
+  FlightCameraState,
+  getFlightBasis,
+} from '../astronomy/flightMath';
+import {
+  computeGalaxyCameraPosition,
+  DEFAULT_GALAXY_CAMERA,
+  GALAXY_DISK_RADIUS,
+  GALAXY_LANDMARKS,
+  GalaxyCameraState,
+  generateGalaxyNebulaClouds,
+  generateLivingGalaxyBuffers,
+} from '../astronomy/galaxyMath';
 import {
   altAzToEcefVec3,
   altAzToLocalVec3,
@@ -76,6 +95,7 @@ import {
   HeliocentricBodyPose,
   MajorMoonOffset,
 } from '../astronomy/solarSystemMath';
+import { GALAXY_SCALE_RINGS_LY } from '../config/constants';
 import {
   getGraphicsProfile,
   GraphicsProfile,
@@ -95,6 +115,7 @@ import {
   CockpitDetailLevel,
   createNasaPunkCockpit,
 } from './cockpitGeometry';
+import { LivingGalaxyAssembly } from './galaxyRenderer';
 import { ModelPackManager, ModelSlot } from './modelPack';
 import {
   createAtmosphereShellMaterial,
@@ -103,6 +124,10 @@ import {
   createSaturnRingShaderMaterial,
   createSunPlasmaMaterial,
 } from './planetShaders';
+import {
+  PlanetTextureLoader,
+  PlanetTextureSlot,
+} from './planetTextureLoader';
 import {
   createProceduralTextureBank,
   disposeTextureBank,
@@ -113,9 +138,11 @@ import {
   createProceduralIssModel,
   createProceduralObservatoryModel,
   createProceduralProbeModel,
+  createProceduralStarshipModel,
   ProceduralSpacecraftHandle,
   SpacecraftDetailTier,
 } from './spacecraftModels';
+import { StarshipVisualRig } from './starshipVisual';
 import { TexturePackManager } from './texturePack';
 
 export interface OrbitCameraState {
@@ -143,6 +170,8 @@ export interface RenderTelemetry {
   quality: GraphicsTier;
   drawCalls: number;
   triangles: number;
+  geometries?: number;
+  textures?: number;
 }
 
 export interface IssRenderSample {
@@ -162,12 +191,15 @@ export interface GlobeRenderState {
   showAsteroids: boolean;
   showCockpit: boolean;
   showSolarOrbits?: boolean;
+  showEarthLandmarks?: boolean;
+  renderStyle?: 'realistic' | 'papercraft';
   selectedId: string | null;
   cameraMode: CameraMode;
   orbitCamera: OrbitCameraState;
   flightCamera: FlightCameraState;
   surfaceCamera: SurfaceCameraState;
   solarCamera?: SolarCameraState;
+  galaxyCamera?: GalaxyCameraState;
   timeWarpActive?: boolean;
   quality?: GraphicsTier;
   iss: IssRenderSample | null;
@@ -192,6 +224,7 @@ interface BodyVisual {
   group: Group;
   radius: number;
   material: ShaderMaterial | MeshBasicMaterial | MeshStandardMaterial;
+  ringMaterial?: MeshStandardMaterial | MeshBasicMaterial | null;
 }
 
 interface SolarPlanetVisual {
@@ -320,6 +353,33 @@ const DEFAULT_SOLAR_CAMERA: SolarCameraState = {
   yawDeg: 35,
   pitchDeg: 28,
   distance: 118,
+};
+
+const ISS_INCLINATION_RAD = 51.64 * DEG2RAD;
+const ISS_TRACK_SEGMENTS = 128;
+
+const LANDMARK_CATEGORY_COLORS: Record<EarthLandmarkCategory, string> = {
+  capital: '#ffd166',
+  observatory: '#1fc8d4',
+  spaceport: '#ff9e42',
+  natural: '#4ae69a',
+};
+
+const LANDMARK_CATEGORY_LABELS: Record<EarthLandmarkCategory, string> = {
+  capital: 'Capital / Marco',
+  observatory: 'Observatório',
+  spaceport: 'Espaçoporto',
+  natural: 'Marco Natural',
+};
+
+const PLANET_SLOT_TO_BODY_ID: Partial<Record<PlanetTextureSlot, string>> = {
+  mercury: 'Mercury',
+  venus: 'Venus',
+  mars: 'Mars',
+  jupiter: 'Jupiter',
+  saturn: 'Saturn',
+  uranus: 'Uranus',
+  neptune: 'Neptune',
 };
 
 const ASTEROID_MINERALS: readonly AsteroidMineralClass[] = [
@@ -572,10 +632,17 @@ export class SkyGlobeRenderer {
   private glowTexture!: CanvasTexture;
   private textures!: ProceduralTextureBank;
   private texturePack!: TexturePackManager;
+  private planetTextureLoader!: PlanetTextureLoader;
   private modelPack!: ModelPackManager;
   private celestialMeshes!: CelestialMeshCatalog;
   private asteroidBank!: AsteroidVariantBank;
   private cockpit!: CockpitAssembly;
+  private galaxyAssembly: LivingGalaxyAssembly | null = null;
+  private starshipRig: StarshipVisualRig | null = null;
+  private starshipGlbApplied = false;
+  private prevChaseCamPos: { x: number; y: number; z: number } | null = null;
+  private lastRenderedMode: CameraMode | null = null;
+  private lastFlightFrameMs = 0;
   private sunLight!: DirectionalLight;
   private hemiLight!: HemisphereLight;
 
@@ -591,6 +658,8 @@ export class SkyGlobeRenderer {
   private brightSpikeEntries: BrightSpikeEntry[] = [];
   private milkyWayPoints: Points | null = null;
   private milkyWayMaterial: ShaderMaterial | null = null;
+  private milkyWayBgMesh: Mesh | null = null;
+  private milkyWayBgMaterial: MeshBasicMaterial | null = null;
   private deepSkyGroup!: Group;
   private deepSkyEntries: DeepSkyEntry[] = [];
   private constellationLines: LineSegments | null = null;
@@ -602,11 +671,13 @@ export class SkyGlobeRenderer {
   private earthAtmoMaterial: ShaderMaterial | null = null;
   private earthMinorGrid!: LineSegments;
   private earthMajorGrid!: LineSegments;
+  private earthLandmarkPins: InstancedMesh | null = null;
   private observerMarker!: Group;
   private brasiliaMarker!: Group;
 
   private issOrbitGroup!: Group;
   private issOrbitSlot: MountedModelSlot | null = null;
+  private issOrbitTrackRing!: LineLoop;
   private issNadirLine!: Line;
   private issFootprintRing!: Mesh;
   private issSkyMarker!: Group;
@@ -811,7 +882,7 @@ export class SkyGlobeRenderer {
 
   private initScene(): void {
     this.scene = new Scene();
-    this.camera = new PerspectiveCamera(45, 1, 0.2, 1200);
+    this.camera = new PerspectiveCamera(45, 1, 0.2, 1800);
     this.glowTexture = createRadialGlowTexture();
 
     const maxAniso = this.glRenderer?.capabilities.getMaxAnisotropy() ?? 2;
@@ -820,6 +891,18 @@ export class SkyGlobeRenderer {
       onTextureReady: () => this.requestRender(),
     });
     void this.texturePack.getManifest();
+
+    this.planetTextureLoader = new PlanetTextureLoader({
+      anisotropy: Math.min(this.profile.maxAnisotropy, maxAniso),
+      onTextureReady: (slot) => {
+        if (this.disposed) return;
+        this.applyRealTexture(slot);
+        this.requestRender();
+      },
+    });
+    if (this.profile.enableRealPlanetTextures) {
+      void this.planetTextureLoader.loadAll();
+    }
 
     this.modelPack = new ModelPackManager();
 
@@ -849,7 +932,12 @@ export class SkyGlobeRenderer {
   }
 
   private preloadScultaModels(): void {
-    const slots: ModelSlot[] = ['issStation', 'deepSpaceProbe', 'observatoryDome'];
+    const slots: ModelSlot[] = [
+      'issStation',
+      'deepSpaceProbe',
+      'observatoryDome',
+      'explorerStarship',
+    ];
     for (const slot of slots) {
       if (this.pendingModelSlots.has(slot) || this.cachedModels.has(slot)) continue;
       const task = this.modelPack.loadModel(slot).then((loaded) => {
@@ -869,16 +957,24 @@ export class SkyGlobeRenderer {
   }
 
   private applyLoadedModelIfMounted(slot: ModelSlot): void {
+    const cached = this.cachedModels.get(slot);
+    if (!cached) return;
+
+    if (slot === 'explorerStarship') {
+      if (!this.starshipRig || this.starshipGlbApplied) return;
+      const clone = cached.clone(true);
+      this.starshipRig.setModel(clone, 2.8, true);
+      this.starshipGlbApplied = true;
+      return;
+    }
+
     const targetSlot =
       slot === 'issStation'
         ? this.issOrbitSlot
         : slot === 'deepSpaceProbe'
           ? this.relayProbeSlot
           : this.observatorySlot;
-    if (!targetSlot) return;
-
-    const cached = this.cachedModels.get(slot);
-    if (!cached || targetSlot.loadedClone) return;
+    if (!targetSlot || targetSlot.loadedClone) return;
 
     const clone = cached.clone(true);
     normalizeObjectScale(clone, targetSlot.targetExtent, targetSlot.groundAlign);
@@ -951,6 +1047,24 @@ export class SkyGlobeRenderer {
     this.disposeMountedSlot(this.observatorySlot);
     this.observatorySlot = null;
 
+    if (this.galaxyAssembly) {
+      this.scene.remove(this.galaxyAssembly.group);
+      this.galaxyAssembly.dispose();
+      this.galaxyAssembly = null;
+    }
+
+    if (this.starshipRig) {
+      this.scene.remove(this.starshipRig.group);
+      this.starshipRig.dispose();
+      this.starshipRig = null;
+      this.starshipGlbApplied = false;
+    }
+
+    if (this.earthLandmarkPins) {
+      this.earthLandmarkPins.dispose();
+      this.earthLandmarkPins = null;
+    }
+
     if (this.starPoints) {
       this.starPoints.geometry.dispose();
       this.starPoints = null;
@@ -1021,6 +1135,8 @@ export class SkyGlobeRenderer {
     this.earthAtmoMaterial = null;
     this.solarCoronaInnerMat = null;
     this.solarCoronaOuterMat = null;
+    this.milkyWayBgMesh = null;
+    this.milkyWayBgMaterial = null;
 
     this.loadedStarsRef = null;
     this.loadedConstellationsRef = null;
@@ -1064,9 +1180,223 @@ export class SkyGlobeRenderer {
     this.buildSolarBodies();
     this.buildSolarSystemOrrery();
     this.buildAsteroidResources(meshPreset);
+
+    this.galaxyAssembly = new LivingGalaxyAssembly({
+      diskRadius: GALAXY_DISK_RADIUS,
+      starBuffers: generateLivingGalaxyBuffers(this.profile.galaxyStarCount),
+      nebulae: generateGalaxyNebulaClouds(this.profile.galaxyNebulaCount),
+      landmarks: GALAXY_LANDMARKS,
+      glowTexture: this.glowTexture,
+      galaxySpiralTex: this.textures.galaxySpiral,
+      showGrid: true,
+      pixelRatio: this.dpr,
+      scaleRingsLy: GALAXY_SCALE_RINGS_LY,
+    });
+    this.galaxyAssembly.group.visible = false;
+    this.scene.add(this.galaxyAssembly.group);
+
+    const cachedShip = this.cachedModels.get('explorerStarship');
+    const initialShipModel = cachedShip
+      ? cachedShip.clone(true)
+      : createProceduralStarshipModel(spacecraftTier).group;
+    this.starshipGlbApplied = Boolean(cachedShip);
+    this.starshipRig = new StarshipVisualRig({
+      model: initialShipModel,
+      ownedModel: true,
+      targetLength: 2.8,
+      enableWarpStreaks: this.profile.enableWarpStreaks,
+    });
+    this.starshipRig.group.visible = false;
+    this.scene.add(this.starshipRig.group);
+
+    this.applyCachedRealTextures();
+  }
+
+  private applyCachedRealTextures(): void {
+    if (!this.planetTextureLoader || !this.profile.enableRealPlanetTextures) return;
+    const slots: PlanetTextureSlot[] = [
+      'earthDay',
+      'earthNight',
+      'earthNormal',
+      'earthSpecular',
+      'earthClouds',
+      'moon',
+      'sun',
+      'mercury',
+      'venus',
+      'mars',
+      'jupiter',
+      'saturn',
+      'saturnRing',
+      'uranus',
+      'neptune',
+      'milkyWayBg',
+    ];
+    for (const slot of slots) {
+      if (this.planetTextureLoader.getLoaded(slot)) {
+        this.applyRealTexture(slot);
+      }
+    }
+  }
+
+  private applyRealTexture(slot: PlanetTextureSlot): void {
+    const tex = this.planetTextureLoader?.getLoaded(slot);
+    if (!tex || !this.profile.enableRealPlanetTextures) return;
+
+    const solarEarth = this.solarPlanets.get('Earth');
+    const solarEarthMat =
+      solarEarth?.material instanceof ShaderMaterial ? solarEarth.material : null;
+
+    if (slot === 'earthDay') {
+      if (this.earthMaterial?.uniforms?.uDayMap) {
+        this.earthMaterial.uniforms.uDayMap.value = tex;
+      }
+      if (solarEarthMat?.uniforms?.uDayMap) {
+        solarEarthMat.uniforms.uDayMap.value = tex;
+      }
+      return;
+    }
+    if (slot === 'earthNight') {
+      if (this.earthMaterial?.uniforms?.uNightMap) {
+        this.earthMaterial.uniforms.uNightMap.value = tex;
+      }
+      if (solarEarthMat?.uniforms?.uNightMap) {
+        solarEarthMat.uniforms.uNightMap.value = tex;
+      }
+      return;
+    }
+    if (slot === 'earthNormal') {
+      const enabled = this.profile.enableNormalMaps ? 1 : 0;
+      if (this.earthMaterial?.uniforms?.uNormalMap) {
+        this.earthMaterial.uniforms.uNormalMap.value = tex;
+        this.earthMaterial.uniforms.uHasNormalMap.value = enabled;
+      }
+      if (solarEarthMat?.uniforms?.uNormalMap) {
+        solarEarthMat.uniforms.uNormalMap.value = tex;
+        solarEarthMat.uniforms.uHasNormalMap.value = enabled;
+      }
+      return;
+    }
+    if (slot === 'earthSpecular') {
+      if (this.earthMaterial?.uniforms?.uSpecularMap) {
+        this.earthMaterial.uniforms.uSpecularMap.value = tex;
+      }
+      if (solarEarthMat?.uniforms?.uSpecularMap) {
+        solarEarthMat.uniforms.uSpecularMap.value = tex;
+      }
+      return;
+    }
+    if (slot === 'earthClouds') {
+      if (this.earthMaterial?.uniforms?.uCloudMap) {
+        this.earthMaterial.uniforms.uCloudMap.value = tex;
+      }
+      if (solarEarthMat?.uniforms?.uCloudMap) {
+        solarEarthMat.uniforms.uCloudMap.value = tex;
+      }
+      return;
+    }
+    if (slot === 'milkyWayBg') {
+      if (this.milkyWayBgMaterial && this.milkyWayBgMesh) {
+        this.milkyWayBgMaterial.map = tex;
+        this.milkyWayBgMaterial.needsUpdate = true;
+        this.milkyWayBgMesh.visible = true;
+      }
+      return;
+    }
+    if (slot === 'sun') {
+      const sunBody = this.bodyVisuals.get('Sun');
+      if (sunBody) {
+        if (sunBody.material instanceof ShaderMaterial && sunBody.material.uniforms.uBaseMap) {
+          sunBody.material.uniforms.uBaseMap.value = tex;
+        } else if (sunBody.material instanceof MeshBasicMaterial) {
+          sunBody.material.map = tex;
+          sunBody.material.needsUpdate = true;
+        }
+      }
+      if (this.solarSunMaterial instanceof ShaderMaterial && this.solarSunMaterial.uniforms.uBaseMap) {
+        this.solarSunMaterial.uniforms.uBaseMap.value = tex;
+      } else if (this.solarSunMaterial instanceof MeshBasicMaterial) {
+        this.solarSunMaterial.map = tex;
+        this.solarSunMaterial.needsUpdate = true;
+      }
+      return;
+    }
+    if (slot === 'moon') {
+      const moonBody = this.bodyVisuals.get('Moon');
+      if (moonBody?.material instanceof MeshStandardMaterial) {
+        moonBody.material.map = tex;
+        moonBody.material.bumpMap = null;
+        moonBody.material.needsUpdate = true;
+      }
+      const solarMoon = this.solarMoons.get('Moon');
+      if (solarMoon?.material instanceof MeshStandardMaterial) {
+        solarMoon.material.map = tex;
+        solarMoon.material.needsUpdate = true;
+      }
+      return;
+    }
+    if (slot === 'saturnRing') {
+      const saturnBody = this.bodyVisuals.get('Saturn');
+      if (saturnBody?.ringMaterial) {
+        saturnBody.ringMaterial.map = tex;
+        saturnBody.ringMaterial.needsUpdate = true;
+      }
+      const saturnSolar = this.solarPlanets.get('Saturn');
+      if (saturnSolar?.ringMaterial) {
+        if (
+          saturnSolar.ringMaterial instanceof ShaderMaterial &&
+          saturnSolar.ringMaterial.uniforms.uRingMap
+        ) {
+          saturnSolar.ringMaterial.uniforms.uRingMap.value = tex;
+        } else if (
+          saturnSolar.ringMaterial instanceof MeshBasicMaterial ||
+          saturnSolar.ringMaterial instanceof MeshStandardMaterial
+        ) {
+          saturnSolar.ringMaterial.map = tex;
+          saturnSolar.ringMaterial.needsUpdate = true;
+        }
+      }
+      return;
+    }
+
+    const bodyId = PLANET_SLOT_TO_BODY_ID[slot];
+    if (!bodyId) return;
+    const bv = this.bodyVisuals.get(bodyId);
+    if (bv?.material instanceof MeshStandardMaterial || bv?.material instanceof MeshBasicMaterial) {
+      bv.material.map = tex;
+      bv.material.needsUpdate = true;
+    }
+    const pv = this.solarPlanets.get(bodyId);
+    if (pv) {
+      if (pv.material instanceof ShaderMaterial && pv.material.uniforms.uMap) {
+        pv.material.uniforms.uMap.value = tex;
+      } else if (
+        pv.material instanceof MeshBasicMaterial ||
+        pv.material instanceof MeshStandardMaterial
+      ) {
+        pv.material.map = tex;
+        pv.material.needsUpdate = true;
+      }
+    }
   }
 
   private buildDeepSpaceEnvironment(): void {
+    const bgGeo = this.trackGeometry(new SphereGeometry(SKY_RADIUS + 26, 32, 20));
+    this.milkyWayBgMaterial = this.trackMaterial(
+      new MeshBasicMaterial({
+        color: 0xffffff,
+        side: BackSide,
+        transparent: true,
+        opacity: 0.28,
+        depthWrite: false,
+      }),
+    );
+    this.milkyWayBgMesh = new Mesh(bgGeo, this.milkyWayBgMaterial);
+    this.milkyWayBgMesh.name = 'sky:milkyway-bg';
+    this.milkyWayBgMesh.renderOrder = -20;
+    this.milkyWayBgMesh.visible = false;
+    this.celestialGroup.add(this.milkyWayBgMesh);
+
     const mwSamples = generateMilkyWaySamples(this.profile.milkyWayCount);
     const positions = new Float32Array(mwSamples.length * 3);
     const colors = new Float32Array(mwSamples.length * 3);
@@ -1216,14 +1546,10 @@ export class SkyGlobeRenderer {
         enableCityLights: this.profile.enableCityLights,
         enableClouds: this.profile.enableClouds,
         enableSpecular: isRich,
+        cloudOpacity: 0.44,
+        papercraftMode: false,
       }),
     );
-    // Soften procedural cloud opacity so continents and labels stay crisp.
-    this.earthMaterial.fragmentShader = this.earthMaterial.fragmentShader.replace(
-      'cloud.a * 0.78',
-      'cloud.a * 0.28',
-    );
-    this.earthMaterial.needsUpdate = true;
     const earthMesh = new Mesh(earthGeo, this.earthMaterial);
     earthMesh.scale.setScalar(EARTH_RADIUS);
     this.earthGroup.add(earthMesh);
@@ -1238,13 +1564,6 @@ export class SkyGlobeRenderer {
           sunDir: new Vector3(1, 0.2, 0.3),
         }),
       );
-      // Smooth outer silhouette falloff (0 at outer edge, bright near limb).
-      this.earthAtmoMaterial.fragmentShader =
-        this.earthAtmoMaterial.fragmentShader.replace(
-          'float rim = pow(clamp(0.72 - dot(N, V), 0.0, 1.0), uPower);',
-          'float rim = pow(clamp(dot(-N, V), 0.0, 1.0), uPower * 1.15);',
-        );
-      this.earthAtmoMaterial.needsUpdate = true;
       const atmoMesh = new Mesh(earthGeo, this.earthAtmoMaterial);
       atmoMesh.scale.setScalar(EARTH_RADIUS * 1.075);
       this.earthGroup.add(atmoMesh);
@@ -1300,6 +1619,63 @@ export class SkyGlobeRenderer {
       EARTH_RADIUS + 0.05,
     );
     this.earthGroup.add(this.observerMarker, this.brasiliaMarker);
+
+    // Subtle 3D instanced pins for global Earth landmarks ("Google Earth" view)
+    const pinGeo = this.trackGeometry(new OctahedronGeometry(0.088, 0));
+    const pinMat = this.trackMaterial(
+      new MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.92,
+      }),
+    );
+    this.earthLandmarkPins = new InstancedMesh(
+      pinGeo,
+      pinMat,
+      EARTH_LANDMARKS.length,
+    );
+    this.earthLandmarkPins.name = 'earth:landmark-pins';
+    const pinDummy = new Object3D();
+    const pinColor = new Color();
+    for (let i = 0; i < EARTH_LANDMARKS.length; i++) {
+      const lm = EARTH_LANDMARKS[i];
+      const p = latLonToGlobeVec3(lm.lat, lm.lon, EARTH_RADIUS + 0.06);
+      pinDummy.position.set(p.x, p.y, p.z);
+      this.tmpNormal.set(p.x, p.y, p.z).normalize();
+      pinDummy.quaternion.setFromUnitVectors(Y_AXIS, this.tmpNormal);
+      const isSpecial = lm.category === 'observatory' || lm.category === 'spaceport';
+      pinDummy.scale.set(
+        isSpecial ? 1.15 : 0.9,
+        isSpecial ? 1.7 : 1.2,
+        isSpecial ? 1.15 : 0.9,
+      );
+      pinDummy.updateMatrix();
+      this.earthLandmarkPins.setMatrixAt(i, pinDummy.matrix);
+      pinColor.set(LANDMARK_CATEGORY_COLORS[lm.category]);
+      this.earthLandmarkPins.setColorAt(i, pinColor);
+    }
+    this.earthLandmarkPins.instanceMatrix.needsUpdate = true;
+    if (this.earthLandmarkPins.instanceColor) {
+      this.earthLandmarkPins.instanceColor.needsUpdate = true;
+    }
+    this.earthGroup.add(this.earthLandmarkPins);
+
+    // Inclined 51.64° 3D ISS orbital track ring around Earth
+    const trackGeo = this.trackGeometry(new BufferGeometry());
+    trackGeo.setAttribute(
+      'position',
+      new Float32BufferAttribute(new Float32Array(ISS_TRACK_SEGMENTS * 3), 3),
+    );
+    const trackMat = this.trackMaterial(
+      new LineBasicMaterial({
+        color: 0x2ecc8f,
+        transparent: true,
+        opacity: 0.42,
+      }),
+    );
+    this.issOrbitTrackRing = new LineLoop(trackGeo, trackMat);
+    this.issOrbitTrackRing.name = 'iss:orbit-track-51.6';
+    this.issOrbitTrackRing.visible = false;
 
     // Live ISS 3D model + nadir beam + ground footprint ring
     this.issOrbitGroup = new Group();
@@ -1363,6 +1739,7 @@ export class SkyGlobeRenderer {
 
     this.earthGroup.add(
       this.issOrbitGroup,
+      this.issOrbitTrackRing,
       this.issNadirLine,
       this.issFootprintRing,
       this.relayProbeGroup,
@@ -1560,6 +1937,7 @@ export class SkyGlobeRenderer {
       glow.scale.setScalar(radius * (id === 'Sun' ? 3.8 : 2.8));
       group.add(glow);
 
+      let bodyRingMat: MeshStandardMaterial | MeshBasicMaterial | null = null;
       if (id === 'Saturn') {
         const ringMat = this.trackMaterial(
           new MeshStandardMaterial({
@@ -1575,6 +1953,7 @@ export class SkyGlobeRenderer {
             flatShading: false,
           }),
         );
+        bodyRingMat = ringMat;
         const ring = new Mesh(saturnRingGeo, ringMat);
         ring.scale.setScalar(radius);
         ring.rotation.set(1.15, 0.2, 0.25);
@@ -1590,6 +1969,7 @@ export class SkyGlobeRenderer {
             depthWrite: false,
           }),
         );
+        bodyRingMat = uRingMat;
         const ring = new Mesh(uranusRingGeo, uRingMat);
         ring.scale.setScalar(radius);
         ring.rotation.set(0.15, 0.2, Math.PI * 0.46);
@@ -1597,7 +1977,7 @@ export class SkyGlobeRenderer {
       }
 
       this.bodiesGroup.add(group);
-      this.bodyVisuals.set(id, { group, radius, material: sphereMat });
+      this.bodyVisuals.set(id, { group, radius, material: sphereMat, ringMaterial: bodyRingMat });
     }
 
     // Surface mode ISS marker
@@ -1741,13 +2121,10 @@ export class SkyGlobeRenderer {
             enableCityLights: this.profile.enableCityLights,
             enableClouds: this.profile.enableClouds,
             enableSpecular: this.quality !== 'low',
+            cloudOpacity: 0.44,
+            papercraftMode: false,
           }),
         );
-        material.fragmentShader = material.fragmentShader.replace(
-          'cloud.a * 0.78',
-          'cloud.a * 0.28',
-        );
-        material.needsUpdate = true;
       } else if (this.quality !== 'low') {
         const tex = this.textures.planets[pose.id] ?? this.textures.moon;
         const isGasGiant = pose.id === 'Jupiter' || pose.id === 'Saturn';
@@ -1785,11 +2162,6 @@ export class SkyGlobeRenderer {
             sunDir,
           }),
         );
-        atmoMaterial.fragmentShader = atmoMaterial.fragmentShader.replace(
-          'float rim = pow(clamp(0.72 - dot(N, V), 0.0, 1.0), uPower);',
-          'float rim = pow(clamp(dot(-N, V), 0.0, 1.0), uPower * 1.15);',
-        );
-        atmoMaterial.needsUpdate = true;
         const atmoMesh = new Mesh(bodyGeo, atmoMaterial);
         atmoMesh.scale.setScalar(pose.visualRadius * 1.075);
         tiltGroup.add(atmoMesh);
@@ -2032,6 +2404,7 @@ export class SkyGlobeRenderer {
       mat.needsUpdate = true;
     }
 
+    this.applyCachedRealTextures();
     disposeTextureBank(oldTextures);
   }
 
@@ -2048,6 +2421,8 @@ export class SkyGlobeRenderer {
       this.applyToneMapping();
       this.dpr = Math.min(window.devicePixelRatio || 1, this.profile.maxDpr);
       this.glRenderer.setPixelRatio(this.dpr);
+      const maxAniso = this.glRenderer.capabilities.getMaxAnisotropy();
+      this.planetTextureLoader?.setAnisotropy(Math.min(this.profile.maxAnisotropy, maxAniso));
       this.disposeQualityResources();
       this.buildQualityResources();
       this.resize();
@@ -2063,12 +2438,15 @@ export class SkyGlobeRenderer {
 
   public getRenderTelemetry(): RenderTelemetry {
     const info = this.glRenderer?.info.render;
+    const mem = this.glRenderer?.info.memory;
     return {
       fps: this.isContinuousLoopAllowed() ? Math.round(this.lastTelemetryFps) : 0,
       dpr: this.dpr,
       quality: this.quality,
       drawCalls: info?.calls ?? 0,
       triangles: info?.triangles ?? 0,
+      geometries: mem?.geometries ?? 0,
+      textures: mem?.textures ?? 0,
     };
   }
 
@@ -2578,10 +2956,113 @@ export class SkyGlobeRenderer {
       if (this.milkyWayMaterial) {
         this.milkyWayMaterial.uniforms.uPixelRatio.value = this.dpr;
       }
+      this.galaxyAssembly?.setPixelRatio(this.dpr);
     }
 
     this.requestRender();
     return { width, height };
+  }
+
+  private updateIssOrbitTrack(latDeg: number, lonDeg: number, radius: number): void {
+    const sinI = Math.sin(ISS_INCLINATION_RAD);
+    const cosI = Math.cos(ISS_INCLINATION_RAD);
+    const latRad = Math.max(-89, Math.min(89, latDeg)) * DEG2RAD;
+    const lonRad = lonDeg * DEG2RAD;
+    const sinU0 = Math.max(-1, Math.min(1, Math.sin(latRad) / Math.max(1e-4, sinI)));
+    const u0 = Math.asin(sinU0);
+    const lambdaAsc = lonRad - Math.atan2(cosI * Math.sin(u0), Math.cos(u0));
+
+    const attr = this.issOrbitTrackRing.geometry.getAttribute(
+      'position',
+    ) as Float32BufferAttribute;
+    for (let i = 0; i < ISS_TRACK_SEGMENTS; i++) {
+      const u = (i / ISS_TRACK_SEGMENTS) * Math.PI * 2;
+      const ptLatDeg = Math.asin(Math.max(-1, Math.min(1, sinI * Math.sin(u)))) / DEG2RAD;
+      const ptLonDeg = (lambdaAsc + Math.atan2(cosI * Math.sin(u), Math.cos(u))) / DEG2RAD;
+      const p = latLonToGlobeVec3(ptLatDeg, ptLonDeg, radius);
+      attr.setXYZ(i, p.x, p.y, p.z);
+    }
+    attr.needsUpdate = true;
+  }
+
+  private applyActiveFlightCamera(
+    state: GlobeRenderState,
+    elapsedSec: number,
+    dtSec: number,
+    isPapercraft: boolean,
+    baseFov: number,
+    chaseDistance = 5.4,
+    chaseHeight = 1.65,
+  ): boolean {
+    if (!state.flightCamera.freeFlight) {
+      if (this.starshipRig) {
+        this.starshipRig.group.visible = false;
+      }
+      this.prevChaseCamPos = null;
+      return false;
+    }
+
+    const viewMode = state.flightCamera.viewMode ?? 'third-person';
+    if (viewMode === 'cockpit') {
+      if (this.starshipRig) {
+        this.starshipRig.group.visible = false;
+      }
+      this.cockpit.setVisible(state.showCockpit);
+      this.cockpit.setAccentIntensity(0.85);
+      this.prevChaseCamPos = null;
+
+      const { pos, yawRad, pitchRad } = state.flightCamera;
+      const { forward, up } = getFlightBasis(yawRad, pitchRad);
+      this.camera.fov = state.flightCamera.boostActive ? baseFov + 10 : Math.max(baseFov, 52);
+      this.camera.position.set(pos.x, pos.y, pos.z);
+      this.camera.up.set(up.x, up.y, up.z);
+      this.camera.lookAt(
+        pos.x + forward.x,
+        pos.y + forward.y,
+        pos.z + forward.z,
+      );
+      return true;
+    }
+
+    // 3rd-person Valkyrie-IX hero starship chase camera
+    this.cockpit.setVisible(false);
+    const chaseScale =
+      state.cameraMode === 'galaxy' ? 2.2 : state.cameraMode === 'solar' ? 1.15 : 1.0;
+
+    if (this.starshipRig) {
+      this.starshipRig.group.scale.setScalar(chaseScale);
+      const v = state.flightCamera.vel;
+      const speed = Math.hypot(v.x, v.y, v.z);
+      this.starshipRig.syncPose(
+        {
+          pos: state.flightCamera.pos,
+          yawRad: state.flightCamera.yawRad,
+          pitchRad: state.flightCamera.pitchRad,
+          rollRad: state.flightCamera.rollRad,
+          thrustLevel: state.flightCamera.thrustLevel,
+          boostActive: state.flightCamera.boostActive,
+          speed,
+          visible: true,
+        },
+        elapsedSec,
+        this.profile.enableWarpStreaks && !this.profile.dirtyOnly,
+        isPapercraft,
+      );
+    }
+
+    const chase = computeThirdPersonChaseCamera(
+      state.flightCamera,
+      this.prevChaseCamPos,
+      dtSec,
+      chaseDistance * chaseScale,
+      chaseHeight * chaseScale,
+    );
+    this.prevChaseCamPos = chase.cameraPos;
+    this.camera.fov = state.flightCamera.boostActive ? baseFov + 7 : baseFov;
+    this.camera.position.set(chase.cameraPos.x, chase.cameraPos.y, chase.cameraPos.z);
+    this.camera.up.set(chase.cameraUp.x, chase.cameraUp.y, chase.cameraUp.z);
+    this.camera.lookAt(chase.lookAt.x, chase.lookAt.y, chase.lookAt.z);
+    return true;
   }
 
   private updateSkyDomeColors(sunAlt: number, sunLocalDir: Vector3 | null): void {
@@ -2687,20 +3168,38 @@ export class SkyGlobeRenderer {
 
     const state = this.getState();
     const { date, location, cameraMode } = state;
+    const isPapercraft = state.renderStyle === 'papercraft';
     const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const elapsedSec = (nowMs - this.startTimeMs) * 0.001;
+    const dtSec =
+      this.lastFlightFrameMs > 0
+        ? Math.max(0.001, Math.min(0.1, (nowMs - this.lastFlightFrameMs) * 0.001))
+        : 0.016;
+    this.lastFlightFrameMs = nowMs;
+
+    if (cameraMode !== this.lastRenderedMode) {
+      this.prevChaseCamPos = null;
+      this.lastRenderedMode = cameraMode;
+    }
+
+    this.glRenderer.setClearColor(isPapercraft ? 0x141923 : 0x07090d, 1);
 
     this.syncStars(state.stars);
     this.syncConstellations(state.constellations);
     this.syncCoastlines(state.coastlines);
 
     if (this.constellationLines) {
-      this.constellationLines.visible = state.showConstellations;
+      this.constellationLines.visible =
+        state.showConstellations && cameraMode !== 'galaxy';
     }
     this.earthMinorGrid.visible = state.showGrid;
     this.earthMajorGrid.visible = state.showGrid;
     this.surfaceGridLines.visible = state.showGrid;
     this.surfaceAltGuidesLines.visible = state.showGrid;
+
+    if (this.earthMaterial?.uniforms?.uPapercraft) {
+      this.earthMaterial.uniforms.uPapercraft.value = isPapercraft ? 1 : 0;
+    }
 
     if (this.starMaterial) {
       this.starMaterial.uniforms.uTime.value = elapsedSec;
@@ -2715,13 +3214,79 @@ export class SkyGlobeRenderer {
     const sun = bodies.find((b) => b.id === 'Sun');
     const sunAlt = sun ? sun.altitude : -30;
 
+    if (cameraMode === 'galaxy') {
+      this.earthGroup.visible = false;
+      this.surfaceGroup.visible = false;
+      this.bodiesGroup.visible = false;
+      this.solarGroup.visible = false;
+      if (this.galaxyAssembly) {
+        this.galaxyAssembly.group.visible = true;
+        this.galaxyAssembly.update(elapsedSec, state.showGrid, isPapercraft);
+      }
+      this.solarCameraInitialized = false;
+      this.celestialGroup.quaternion.identity();
+
+      if (this.starMaterial) {
+        this.starMaterial.uniforms.uAlphaScale.value = 0.52;
+        this.starMaterial.uniforms.uSizeScale.value = 0.85;
+      }
+      if (this.milkyWayMaterial) {
+        this.milkyWayMaterial.uniforms.uAlphaScale.value = 0.25;
+      }
+      if (this.milkyWayBgMaterial) {
+        this.milkyWayBgMaterial.opacity = isPapercraft ? 0.16 : 0.22;
+      }
+      for (const ds of this.deepSkyEntries) {
+        (ds.sprite.material as SpriteMaterial).opacity = 0.18;
+      }
+      if (this.brightSpikeGroup) {
+        this.brightSpikeGroup.visible = false;
+      }
+
+      const usedFlight = this.applyActiveFlightCamera(
+        state,
+        elapsedSec,
+        dtSec,
+        isPapercraft,
+        52,
+        5.8,
+        1.75,
+      );
+      if (!usedFlight) {
+        this.cockpit.setVisible(false);
+        const galaxyCam = state.galaxyCamera ?? DEFAULT_GALAXY_CAMERA;
+        const gCamPos = computeGalaxyCameraPosition(galaxyCam);
+        this.camera.fov = 48;
+        this.camera.position.set(gCamPos.x, gCamPos.y, gCamPos.z);
+        this.camera.up.set(0, 1, 0);
+        this.camera.lookAt(
+          galaxyCam.target.x,
+          galaxyCam.target.y,
+          galaxyCam.target.z,
+        );
+      }
+      this.camera.updateProjectionMatrix();
+      this.camera.updateMatrixWorld();
+
+      this.sunLight.position.set(60, 110, 90);
+      this.sunLight.intensity = 1.65;
+      this.hemiLight.intensity = 0.82;
+
+      this.glRenderer.render(this.scene, this.camera);
+      this.renderOverlayGalaxy(state, sunAlt);
+      return;
+    }
+
+    if (this.galaxyAssembly) {
+      this.galaxyAssembly.group.visible = false;
+    }
+
     if (cameraMode === 'solar') {
       this.earthGroup.visible = false;
       this.surfaceGroup.visible = false;
       this.bodiesGroup.visible = false;
       this.solarGroup.visible = true;
       this.solarCameraInitialized = true;
-      this.cockpit.setVisible(false);
 
       this.celestialGroup.quaternion.identity();
 
@@ -2731,6 +3296,9 @@ export class SkyGlobeRenderer {
       }
       if (this.milkyWayMaterial) {
         this.milkyWayMaterial.uniforms.uAlphaScale.value = 1.0;
+      }
+      if (this.milkyWayBgMaterial) {
+        this.milkyWayBgMaterial.opacity = isPapercraft ? 0.2 : 0.28;
       }
       for (const ds of this.deepSkyEntries) {
         (ds.sprite.material as SpriteMaterial).opacity = 0.72;
@@ -2742,7 +3310,7 @@ export class SkyGlobeRenderer {
         this.constellationMaterial.opacity = 0.16;
       }
 
-      this.renderSolarSystemView(state, elapsedSec, sunAlt);
+      this.renderSolarSystemView(state, elapsedSec, dtSec, isPapercraft, sunAlt);
       return;
     }
 
@@ -2754,6 +3322,9 @@ export class SkyGlobeRenderer {
       this.earthGroup.visible = true;
       this.surfaceGroup.visible = false;
       this.updateAsteroids3D(state, true);
+      if (this.earthLandmarkPins) {
+        this.earthLandmarkPins.visible = state.showEarthLandmarks !== false;
+      }
 
       this.celestialGroup.quaternion.setFromAxisAngle(
         Y_AXIS,
@@ -2777,9 +3348,7 @@ export class SkyGlobeRenderer {
       }
       this.earthMaterial.uniforms.uTime.value = elapsedSec;
       this.sunLight.intensity = 1.85;
-      this.hemiLight.intensity = 0.58;
-      this.cockpit.setVisible(state.showCockpit && state.flightCamera.freeFlight);
-      this.cockpit.setAccentIntensity(0.85);
+      this.hemiLight.intensity = state.flightCamera.freeFlight ? 0.76 : 0.58;
 
       this.positionMarkerOnGlobe(
         this.observerMarker,
@@ -2788,7 +3357,7 @@ export class SkyGlobeRenderer {
         EARTH_RADIUS + 0.05,
       );
 
-      // ISS 3D position + nadir line + pulsing ground footprint
+      // ISS 3D position + 51.64° orbital track ring + nadir line + pulsing ground footprint
       let issOrbitPos: Vector3 | null = null;
       if (state.iss) {
         const tel = state.iss.telemetry;
@@ -2805,6 +3374,9 @@ export class SkyGlobeRenderer {
         this.issOrbitGroup.position.set(pos.x, pos.y, pos.z);
         this.issOrbitGroup.quaternion.setFromUnitVectors(Y_AXIS, this.tmpNormal);
         this.issOrbitGroup.visible = true;
+
+        this.updateIssOrbitTrack(tel.latitude, tel.longitude, rIss);
+        this.issOrbitTrackRing.visible = true;
 
         const nadirAttr = this.issNadirLine.geometry.getAttribute(
           'position',
@@ -2823,6 +3395,7 @@ export class SkyGlobeRenderer {
         issOrbitPos = new Vector3(pos.x, pos.y, pos.z);
       } else {
         this.issOrbitGroup.visible = false;
+        this.issOrbitTrackRing.visible = false;
         this.issNadirLine.visible = false;
         this.issFootprintRing.visible = false;
       }
@@ -2869,18 +3442,17 @@ export class SkyGlobeRenderer {
         bodyPositions.set(body.id, vis.group.position);
       }
 
-      if (state.flightCamera.freeFlight) {
-        const { pos, yawRad, pitchRad } = state.flightCamera;
-        const { forward, up } = getFlightBasis(yawRad, pitchRad);
-        this.camera.fov = 52;
-        this.camera.position.set(pos.x, pos.y, pos.z);
-        this.camera.up.set(up.x, up.y, up.z);
-        this.camera.lookAt(
-          pos.x + forward.x,
-          pos.y + forward.y,
-          pos.z + forward.z,
-        );
-      } else {
+      const usedOrbitFlight = this.applyActiveFlightCamera(
+        state,
+        elapsedSec,
+        dtSec,
+        isPapercraft,
+        50,
+        5.4,
+        1.65,
+      );
+      if (!usedOrbitFlight) {
+        this.cockpit.setVisible(false);
         const camVec = latLonToGlobeVec3(
           state.orbitCamera.latDeg,
           state.orbitCamera.lonDeg,
@@ -2900,6 +3472,9 @@ export class SkyGlobeRenderer {
       }
       if (this.milkyWayMaterial) {
         this.milkyWayMaterial.uniforms.uAlphaScale.value = 1.0;
+      }
+      if (this.milkyWayBgMaterial) {
+        this.milkyWayBgMaterial.opacity = isPapercraft ? 0.2 : 0.28;
       }
       for (const ds of this.deepSkyEntries) {
         (ds.sprite.material as SpriteMaterial).opacity = 0.78;
@@ -2923,6 +3498,10 @@ export class SkyGlobeRenderer {
       // Surface 360° mode
       this.earthGroup.visible = false;
       this.surfaceGroup.visible = true;
+      if (this.starshipRig) {
+        this.starshipRig.group.visible = false;
+      }
+      this.prevChaseCamPos = null;
       this.updateAsteroids3D(state, false);
 
       const { rowX, rowY, rowZ } = getEquatorialToLocalBasisRows(
@@ -2977,6 +3556,9 @@ export class SkyGlobeRenderer {
       }
       if (this.milkyWayMaterial) {
         this.milkyWayMaterial.uniforms.uAlphaScale.value = starAlphaScale;
+      }
+      if (this.milkyWayBgMaterial) {
+        this.milkyWayBgMaterial.opacity = (isPapercraft ? 0.2 : 0.28) * starAlphaScale;
       }
       for (const ds of this.deepSkyEntries) {
         (ds.sprite.material as SpriteMaterial).opacity = 0.78 * starAlphaScale;
@@ -3059,6 +3641,8 @@ export class SkyGlobeRenderer {
   private renderSolarSystemView(
     state: GlobeRenderState,
     elapsedSec: number,
+    dtSec: number,
+    isPapercraft: boolean,
     sunAlt: number,
   ): void {
     const solarCam = state.solarCamera ?? DEFAULT_SOLAR_CAMERA;
@@ -3099,6 +3683,9 @@ export class SkyGlobeRenderer {
         }
         if (pv.material.uniforms.uTime) {
           pv.material.uniforms.uTime.value = elapsedSec;
+        }
+        if (pv.material.uniforms.uPapercraft) {
+          pv.material.uniforms.uPapercraft.value = isPapercraft ? 1 : 0;
         }
       }
       if (pv.atmoMaterial?.uniforms.uSunDir) {
@@ -3163,24 +3750,36 @@ export class SkyGlobeRenderer {
       this.solarFocusCurrent.set(focusTargetPos.x, focusTargetPos.y, focusTargetPos.z);
     }
 
-    const yaw = solarCam.yawDeg * DEG2RAD;
-    const pitch = Math.max(-80, Math.min(80, solarCam.pitchDeg)) * DEG2RAD;
-    const dist = Math.max(3.5, Math.min(240, solarCam.distance));
-    const cosPitch = Math.cos(pitch);
-    const camX = this.solarFocusCurrent.x + Math.cos(yaw) * cosPitch * dist;
-    const camY = this.solarFocusCurrent.y + Math.sin(pitch) * dist;
-    const camZ = this.solarFocusCurrent.z + Math.sin(yaw) * cosPitch * dist;
+    const usedSolarFlight = this.applyActiveFlightCamera(
+      state,
+      elapsedSec,
+      dtSec,
+      isPapercraft,
+      50,
+      5.4,
+      1.65,
+    );
+    if (!usedSolarFlight) {
+      this.cockpit.setVisible(false);
+      const yaw = solarCam.yawDeg * DEG2RAD;
+      const pitch = Math.max(-80, Math.min(80, solarCam.pitchDeg)) * DEG2RAD;
+      const dist = Math.max(3.5, Math.min(240, solarCam.distance));
+      const cosPitch = Math.cos(pitch);
+      const camX = this.solarFocusCurrent.x + Math.cos(yaw) * cosPitch * dist;
+      const camY = this.solarFocusCurrent.y + Math.sin(pitch) * dist;
+      const camZ = this.solarFocusCurrent.z + Math.sin(yaw) * cosPitch * dist;
 
-    this.camera.fov = 45;
-    this.camera.position.set(camX, camY, camZ);
-    this.camera.up.set(0, 1, 0);
-    this.camera.lookAt(this.solarFocusCurrent);
+      this.camera.fov = 45;
+      this.camera.position.set(camX, camY, camZ);
+      this.camera.up.set(0, 1, 0);
+      this.camera.lookAt(this.solarFocusCurrent);
+    }
     this.camera.updateProjectionMatrix();
     this.camera.updateMatrixWorld();
 
     this.sunLight.position.set(0, 10, 0);
-    this.sunLight.intensity = 1.4;
-    this.hemiLight.intensity = 0.55;
+    this.sunLight.intensity = 1.55;
+    this.hemiLight.intensity = state.flightCamera.freeFlight ? 0.8 : 0.55;
 
     this.glRenderer!.render(this.scene, this.camera);
 
@@ -3608,6 +4207,74 @@ export class SkyGlobeRenderer {
       }
     }
 
+    // 3.5 Progressive Google-Earth global landmarks (zero shadowBlur!)
+    if (state.showEarthLandmarks !== false) {
+      const effectiveOrbitDist = state.flightCamera.freeFlight
+        ? Math.hypot(camPos.x, camPos.y, camPos.z)
+        : state.orbitCamera.distance;
+      const visibleLandmarks = filterVisibleEarthLandmarks(effectiveOrbitDist, 28);
+      for (const lm of visibleLandmarks) {
+        const lmPos = latLonToGlobeVec3(lm.lat, lm.lon, EARTH_RADIUS + 0.08);
+        if (!isPointOnVisibleHemisphere(lmPos, camPos)) continue;
+        const p = this.projectWorldPoint(lmPos.x, lmPos.y, lmPos.z);
+        if (!p.inFront || p.x < -24 || p.x > w + 24 || p.y < -24 || p.y > h + 24) {
+          continue;
+        }
+        const pinColor = LANDMARK_CATEGORY_COLORS[lm.category];
+        const isSelected = state.selectedId === `landmark:${lm.id}`;
+
+        ctx.save();
+        ctx.fillStyle = pinColor;
+        ctx.globalAlpha = isSelected ? 1 : 0.88;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, isSelected ? 4.2 : 2.6, 0, Math.PI * 2);
+        ctx.fill();
+        if (isSelected) {
+          ctx.strokeStyle = pinColor;
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, 8, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        const isObsDuplicate =
+          computeAngularDistanceDeg(lm.lat, lm.lon, state.location.lat, state.location.lon) < 0.25;
+        const isBsbDuplicate =
+          computeAngularDistanceDeg(lm.lat, lm.lon, BRAZIL_CAPITAL.lat, BRAZIL_CAPITAL.lon) < 0.25;
+
+        if (state.showLabels && !isObsDuplicate && !isBsbDuplicate) {
+          tryPlaceLabel(
+            lm.name,
+            p.x + 8,
+            p.y,
+            'left',
+            '500 9.5px "JetBrains Mono", ui-monospace, monospace',
+            pinColor,
+            0.88,
+          );
+        }
+
+        targets.push({
+          id: `landmark:${lm.id}`,
+          name: lm.name,
+          kind: 'landmark',
+          x: p.x,
+          y: p.y,
+          altitude: 0,
+          azimuth: 0,
+          magnitude: 0,
+          subLatDeg: lm.lat,
+          subLonDeg: lm.lon,
+          country: lm.country,
+          elevationM: lm.elevation,
+          category: LANDMARK_CATEGORY_LABELS[lm.category],
+          description: lm.description,
+          worldPos: { x: lmPos.x, y: lmPos.y, z: lmPos.z },
+        });
+      }
+    }
+
     // 4. Bright named stars
     const rotQuat = this.celestialGroup.quaternion;
     for (const star of this.namedStars) {
@@ -3687,6 +4354,110 @@ export class SkyGlobeRenderer {
           );
         }
       }
+    }
+
+    this.onTargetsUpdated(targets, sunAlt);
+  }
+
+  private renderOverlayGalaxy(state: GlobeRenderState, sunAlt: number): void {
+    const ctx = this.overlayCtx;
+    const w = this.viewWidth;
+    const h = this.viewHeight;
+    ctx.clearRect(0, 0, w, h);
+
+    if (!this.galaxyAssembly) {
+      this.onTargetsUpdated([], sunAlt);
+      return;
+    }
+
+    const tryPlaceLabel = this.createLabelPlacer(ctx, w, h);
+    const targets: HitTarget[] = [];
+
+    // Subtle concentric scale ring badges (15k, 30k, 50k al)
+    if (state.showGrid && state.showLabels) {
+      for (const ly of GALAXY_SCALE_RINGS_LY) {
+        const r = Math.min(GALAXY_DISK_RADIUS * 1.12, ly / 300);
+        const pt = this.projectWorldPoint(r, 0, 0);
+        if (pt.inFront && pt.x >= 8 && pt.x <= w - 8 && pt.y >= 8 && pt.y <= h - 8) {
+          tryPlaceLabel(
+            `${Math.round(ly / 1000)}k al`,
+            pt.x,
+            pt.y - 6,
+            'center',
+            '500 9px "JetBrains Mono", ui-monospace, monospace',
+            'rgba(124, 188, 240, 0.72)',
+            0.85,
+          );
+        }
+      }
+    }
+
+    const projected = this.galaxyAssembly.collectProjectedLandmarks(this.camera, w, h);
+    for (const item of projected) {
+      if (!item.visible) continue;
+      const lm = item.landmark;
+      const isSol = lm.id === 'sol';
+      const isCore = lm.id === 'sgr-a';
+      const isSelected = state.selectedId === `galaxy:${lm.id}`;
+      const pinColor = isSol ? '#5ef2ff' : lm.colorHex;
+
+      ctx.save();
+      ctx.strokeStyle = pinColor;
+      ctx.lineWidth = isSol || isSelected ? 1.7 : 1.15;
+      ctx.globalAlpha = isSol || isCore || isSelected ? 0.95 : 0.78;
+      ctx.beginPath();
+      ctx.arc(item.x, item.y, isSol ? 7.5 : isSelected ? 7 : 4.2, 0, Math.PI * 2);
+      ctx.stroke();
+
+      if (isSol) {
+        ctx.strokeStyle = '#ffd46b';
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.arc(item.x, item.y, 11.5, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      ctx.fillStyle = pinColor;
+      ctx.beginPath();
+      ctx.arc(item.x, item.y, isSol || isCore ? 2.6 : 1.8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      if (state.showLabels) {
+        const labelText = isSol ? 'Sol (Você)' : lm.name;
+        tryPlaceLabel(
+          labelText,
+          item.x + (isSol ? 15 : 10),
+          item.y,
+          'left',
+          isSol || isCore
+            ? '700 11px "Chakra Petch", system-ui, sans-serif'
+            : '500 9.5px "JetBrains Mono", ui-monospace, monospace',
+          pinColor,
+          isSol || isCore ? 1 : 0.9,
+        );
+      }
+
+      targets.push({
+        id: `galaxy:${lm.id}`,
+        name: lm.name,
+        kind: 'galaxy',
+        x: item.x,
+        y: item.y,
+        altitude: 0,
+        azimuth: 0,
+        magnitude: 0,
+        distanceLy: lm.distanceLy,
+        category: lm.category,
+        region: lm.region,
+        description: lm.description,
+        diveMode: lm.diveMode as HitTarget['diveMode'],
+        worldPos: {
+          x: lm.position.x,
+          y: lm.position.y,
+          z: lm.position.z,
+        },
+      });
     }
 
     this.onTargetsUpdated(targets, sunAlt);
@@ -4040,6 +4811,7 @@ export class SkyGlobeRenderer {
     this.cachedModels.clear();
     this.pendingModelSlots.clear();
     this.modelPack?.dispose();
+    this.planetTextureLoader?.dispose();
     this.texturePack?.dispose();
     this.glowTexture?.dispose();
     this.glRenderer?.dispose();
