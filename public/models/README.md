@@ -14,7 +14,7 @@ Todos os caminhos no manifesto são estritamente relativos (`./models/<nome>.glb
 
 ## Como regenerar os modelos
 
-Com `sculta.exe` instalado no `PATH` (ex.: `C:\Users\casa\.local\bin`):
+Com `sculta` instalado no `PATH` (ex.: `~/.local/bin`):
 
 ```powershell
 sculta.exe eval --strict --scene --out public/models/iss-station.glb scripts/models/iss-station.sculta

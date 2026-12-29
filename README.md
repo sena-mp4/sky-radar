@@ -12,7 +12,7 @@ The interface combines matte obsidian instrument chrome (`#0B0D12` / `#131720`) 
 - **Astronomical catalog:** 5,044 stars (`public/data/stars.json`, under 200 KB), 89 constellations, deep-sky Messier/NGC objects (`src/astronomy/deepSkyCatalog.ts`), the Sun, Moon phase, and planets Mercury through Neptune calculated with `astronomy-engine`.
 - **Live ISS tracking:** polls `api.wheretheiss.at` at intervals of at least 15 seconds (paused when the tab is hidden) and computes topocentric elevation, azimuth, and slant range.
 - **Near-Earth asteroids:** reads `public/data/asteroids.json`, updated daily by GitHub Actions (`.github/workflows/update-asteroids.yml`) using NASA NeoWs with a keyless NASA/JPL CAD API fallback.
-- **Mobile-first controls:** 5-tab thumb dock (`Explorar`, `Camadas`, `Tempo`, `Alvo`, `Sistema`), multi-touch pan/pinch, safe-area inset support, optional device compass orientation (`src/platform/device.ts`), and keyboard shortcuts (`V`, `R`, `C`, `G`, `L`, `N`, `X`, `H`, `F`, `T`, `Esc`).
+- **Mobile-first controls:** 5-tab thumb dock (`Explorar`, `Catálogo`, `Radar`, `Tempo`, `Sistema`), multi-touch pan/pinch, safe-area inset support, optional device compass orientation (`src/platform/device.ts`), and keyboard shortcuts (`1/2/3`, `/`, `Space`, `Q`, `T`, `V`, `R`, `C`, `G`, `L`, `N`, `X`, `H`, `F`, `Esc`).
 - **Offline PWA:** relative `./` asset paths, `manifest.webmanifest`, and service worker caching (`public/sw.js`).
 
 ## Graphics Quality Tiers
@@ -22,7 +22,7 @@ Users can switch between three presets in the System panel (`data-quality="low" 
 | Tier | Rendering & DPR | Textures | Key Visual Features | CSS Glass (`backdrop-filter`) |
 | :--- | :--- | :--- | :--- | :--- |
 | **LOW** | Dirty-flag only (0 FPS idle), `antialias: false`, `maxDpr <= 1.25` | Earth `512×256`, planets `256×128` | Solid low-poly meshes, simplified shading, basic starfield | Disabled (`none`) |
-| **MEDIUM** | Up to 30 FPS animated, `maxDpr <= 1.5` | Earth `1024×512`, planets `512×256` | Clouds, city lights, atmosphere Fresnel, smoother planet spheres | Light matte blur |
+| **MEDIUM** | Up to 30 FPS animated, `maxDpr <= 1.5` | Earth `1024×512`, planets `512×256` | Clouds, city lights, atmosphere Fresnel, smoother planet spheres | Disabled (`none`, matte) |
 | **HIGH** | Up to 60 FPS smooth, `antialias: true`, `maxDpr <= 2.0` | Earth `2048×1024`, planets `1024×512` | Full GLSL shaders: Sun plasma & corona, Saturn ring shadows, star scintillation | Refined translucent glass |
 
 `ctx.shadowBlur` is avoided across Canvas 2D rendering in every tier.
