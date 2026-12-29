@@ -1866,7 +1866,7 @@ export class SkyGlobeRenderer {
           ? new MeshBasicMaterial({ color: moon.color })
           : new MeshStandardMaterial({
               color: moon.color,
-              map: moon.id === 'Moon' ? this.textures.moon : undefined,
+              ...(moon.id === 'Moon' ? { map: this.textures.moon } : {}),
               roughness: 0.9,
               metalness: 0.04,
             }),
