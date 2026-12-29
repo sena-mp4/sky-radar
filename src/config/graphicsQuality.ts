@@ -13,7 +13,13 @@ export interface GraphicsProfile {
   earthTextureWidth: number;
   meshPreset: GraphicsTier;
   milkyWayCount: number;
+  galaxyStarCount: number;
+  galaxyNebulaCount: number;
   enableCustomShaders: boolean;
+  enableNormalMaps: boolean;
+  enableWarpStreaks: boolean;
+  enableRealPlanetTextures: boolean;
+  maxAnisotropy: number;
   enableClouds: boolean;
   enableCityLights: boolean;
   enableSunPlasma: boolean;
@@ -47,7 +53,13 @@ export const GRAPHICS_PROFILES: Record<GraphicsTier, GraphicsProfile> = {
     earthTextureWidth: 512,
     meshPreset: 'low',
     milkyWayCount: 400,
+    galaxyStarCount: 4500,
+    galaxyNebulaCount: 24,
     enableCustomShaders: false,
+    enableNormalMaps: false,
+    enableWarpStreaks: false,
+    enableRealPlanetTextures: true,
+    maxAnisotropy: 1,
     enableClouds: false,
     enableCityLights: false,
     enableSunPlasma: false,
@@ -72,7 +84,13 @@ export const GRAPHICS_PROFILES: Record<GraphicsTier, GraphicsProfile> = {
     earthTextureWidth: 1024,
     meshPreset: 'medium',
     milkyWayCount: 1100,
+    galaxyStarCount: 18000,
+    galaxyNebulaCount: 72,
     enableCustomShaders: true,
+    enableNormalMaps: true,
+    enableWarpStreaks: true,
+    enableRealPlanetTextures: true,
+    maxAnisotropy: 4,
     enableClouds: true,
     enableCityLights: true,
     enableSunPlasma: false,
@@ -97,7 +115,13 @@ export const GRAPHICS_PROFILES: Record<GraphicsTier, GraphicsProfile> = {
     earthTextureWidth: 2048,
     meshPreset: 'high',
     milkyWayCount: 2200,
+    galaxyStarCount: 42000,
+    galaxyNebulaCount: 140,
     enableCustomShaders: true,
+    enableNormalMaps: true,
+    enableWarpStreaks: true,
+    enableRealPlanetTextures: true,
+    maxAnisotropy: 8,
     enableClouds: true,
     enableCityLights: true,
     enableSunPlasma: true,

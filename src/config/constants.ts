@@ -34,6 +34,17 @@ export const REALTIME_REFRESH_MS = 3000;
 export const MIN_ZOOM = 0.85;
 export const MAX_ZOOM = 6.0;
 
+/** Reference concentric scale rings (light-years) in Living Galaxy mode. */
+export const GALAXY_SCALE_RINGS_LY: readonly number[] = [15_000, 30_000, 50_000];
+/** Scene-to-reality scale for the Milky Way disk (~180 units ≈ 54,000 ly radius). */
+export const GALAXY_LY_PER_UNIT = 300;
+/** Progressive orbital-distance reveal ceilings for Earth landmarks. */
+export const EARTH_LANDMARK_TIERS = {
+  majorMaxDist: 78,
+  observatoryMaxDist: 42,
+  regionalMaxDist: 26,
+} as const;
+
 export interface SolarBodyMeta {
   id: string;
   name: string;
