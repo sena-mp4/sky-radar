@@ -3,7 +3,11 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
 export const MODEL_MANIFEST_URL = './models/manifest.json';
 
-export type ModelSlot = 'issStation' | 'deepSpaceProbe' | 'observatoryDome';
+export type ModelSlot =
+  | 'issStation'
+  | 'deepSpaceProbe'
+  | 'observatoryDome'
+  | 'explorerStarship';
 
 export interface ModelManifestEntry {
   url: string;
@@ -27,6 +31,7 @@ const MODEL_SLOTS: readonly ModelSlot[] = [
   'issStation',
   'deepSpaceProbe',
   'observatoryDome',
+  'explorerStarship',
 ];
 
 const SAFE_RELATIVE_MODEL_PATH_RE = /^\.\/models\/[a-zA-Z0-9][a-zA-Z0-9._-]*\.glb$/;

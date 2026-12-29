@@ -21,6 +21,13 @@
       "description": "Modelo CAD Sculta com base de concreto, tambor cilíndrico com pilastras, cúpula metálica com fenda aberta, telescópio interno e antena de telemetria.",
       "material": "ceramicPanel",
       "scale": 1
+    },
+    "explorerStarship": {
+      "url": "./models/explorer-starship.glb",
+      "label": "Nave Exploradora Valkyrie-IX",
+      "description": "Modelo CAD Sculta da nave exploradora em terceira pessoa com fuselagem em marfim cerâmico, canopy panorâmico, asas em delta enflechadas, estabilizadores duplos, antena dorsal e três propulsores iônicos.",
+      "material": "cockpitHull",
+      "scale": 1
     }
   }
 }

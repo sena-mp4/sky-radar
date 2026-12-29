@@ -1,0 +1,239 @@
+# Valkyrie-IX Explorer Starship — Sculta-Pipe CAD Model
+# Coordinate convention in Sculta (Z-up):
+#   +Y = Forward nose, -Y = Aft tail/thrusters, +X = Starboard, -X = Port, +Z = Dorsal up
+# Exported with --scene to glTF 2.0 (Y-up):
+#   -Z = Forward nose, +Z = Aft tail/thrusters, +X = Starboard, -X = Port, +Y = Dorsal up
+
+# === Helper profile builders ===
+# Cross-section helper rotated from local Z loft -> world +Y forward via rot(-90, 0, 0):
+# After rot(-90, 0, 0): (x, y_local, z_local) -> (x, z_local, -y_local)
+# So negative y_local maps to dorsal (+Z), positive y_local maps to ventral (-Z).
+
+# === 1. Dorsal Ceramic Ivory Fuselage & Faceted Nose Cone ===
+_dorsal_hull = loft([
+  (-2.12, [(-0.74, 0.02), (-0.64, -0.26), (-0.32, -0.44), (0.32, -0.44), (0.64, -0.26), (0.74, 0.02)]),
+  (-1.35, [(-0.84, 0.02), (-0.72, -0.30), (-0.36, -0.48), (0.36, -0.48), (0.72, -0.30), (0.84, 0.02)]),
+  (-0.20, [(-0.82, 0.02), (-0.68, -0.31), (-0.34, -0.46), (0.34, -0.46), (0.68, -0.31), (0.82, 0.02)]),
+  ( 0.72, [(-0.68, 0.02), (-0.54, -0.28), (-0.26, -0.42), (0.26, -0.42), (0.54, -0.28), (0.68, 0.02)]),
+  ( 1.62, [(-0.48, 0.02), (-0.36, -0.20), (-0.18, -0.30), (0.18, -0.30), (0.36, -0.20), (0.48, 0.02)]),
+  ( 2.38, [(-0.28, 0.03), (-0.20, -0.10), (-0.09, -0.16), (0.09, -0.16), (0.20, -0.10), (0.28, 0.03)]),
+  ( 2.94, [(-0.10, 0.04), (-0.06, -0.04), (-0.03, -0.06), (0.03, -0.06), (0.06, -0.04), (0.10, 0.04)]),
+]) | rot(-90, 0, 0)
+
+# Stepped dorsal avionics spine fairing behind cockpit
+_spine_fairing = loft([
+  (-1.82, [(-0.34, -0.38), (-0.22, -0.56), (0.22, -0.56), (0.34, -0.38)]),
+  (-0.90, [(-0.38, -0.42), (-0.25, -0.60), (0.25, -0.60), (0.38, -0.42)]),
+  ( 0.35, [(-0.34, -0.40), (-0.22, -0.56), (0.22, -0.56), (0.34, -0.40)]),
+  ( 0.72, [(-0.28, -0.36), (-0.16, -0.44), (0.16, -0.44), (0.28, -0.36)]),
+]) | rot(-90, 0, 0)
+
+dorsal_hull = union([_dorsal_hull, _spine_fairing]) | mat("valkyrie_ivory", color=(0.91, 0.90, 0.87), metallic=0.14, roughness=0.34) | group("starship/hull")
+
+# === 2. Ventral Slate Titanium Armor Belly ===
+_ventral_hull = loft([
+  (-2.12, [(-0.74, 0.04), (0.74, 0.04), (0.58, 0.24), (0.24, 0.30), (-0.24, 0.30), (-0.58, 0.24)]),
+  (-1.35, [(-0.84, 0.04), (0.84, 0.04), (0.64, 0.27), (0.28, 0.33), (-0.28, 0.33), (-0.64, 0.27)]),
+  (-0.20, [(-0.82, 0.04), (0.82, 0.04), (0.62, 0.26), (0.26, 0.32), (-0.26, 0.32), (-0.62, 0.26)]),
+  ( 0.72, [(-0.68, 0.04), (0.68, 0.04), (0.50, 0.22), (0.20, 0.27), (-0.20, 0.27), (-0.50, 0.22)]),
+  ( 1.62, [(-0.48, 0.04), (0.48, 0.04), (0.34, 0.16), (0.14, 0.20), (-0.14, 0.20), (-0.34, 0.16)]),
+  ( 2.38, [(-0.28, 0.04), (0.28, 0.04), (0.19, 0.11), (0.08, 0.13), (-0.08, 0.13), (-0.19, 0.11)]),
+  ( 2.94, [(-0.10, 0.04), (0.10, 0.04), (0.06, 0.07), (0.02, 0.08), (-0.02, 0.08), (-0.06, 0.07)]),
+]) | rot(-90, 0, 0)
+
+# Nose thermal cap & forward sensor pitot
+_nose_cap = cone(0.115, 0.028, 0.26, segs=10) | rot(-90, 0, 0) | move(0, 3.00, 0.01)
+_nose_pitot = cyl(0.014, 0.22, segs=8, axis="y") | move(0, 3.20, 0.01)
+_aft_bulkhead = loft([
+  (-2.22, [(-0.64, 0.20), (0.64, 0.20), (0.66, -0.22), (0.28, -0.40), (-0.28, -0.40), (-0.66, -0.22)]),
+  (-2.06, [(-0.74, 0.22), (0.74, 0.22), (0.74, -0.24), (0.32, -0.44), (-0.32, -0.44), (-0.74, -0.24)]),
+]) | rot(-90, 0, 0)
+
+ventral_armor = union([_ventral_hull, _nose_cap, _nose_pitot, _aft_bulkhead]) | mat("valkyrie_slate_titanium", color=(0.24, 0.28, 0.34), metallic=0.80, roughness=0.38) | group("starship/hull")
+
+# === 3. NASA Orange Trim Stripes & Dorsal Airlock Detail ===
+_chine_stripe_r = loft([
+  (-1.85, [(0.67, -0.14), (0.76, -0.02), (0.76, 0.04), (0.67, -0.08)]),
+  (-0.20, [(0.69, -0.16), (0.80, -0.02), (0.80, 0.04), (0.69, -0.10)]),
+  ( 0.72, [(0.55, -0.14), (0.66, -0.02), (0.66, 0.04), (0.55, -0.08)]),
+  ( 1.62, [(0.38, -0.10), (0.47, -0.01), (0.47, 0.04), (0.38, -0.06)]),
+  ( 2.26, [(0.22, -0.06), (0.29,  0.00), (0.29, 0.04), (0.22, -0.03)]),
+]) | rot(-90, 0, 0)
+_chine_stripe_l = _chine_stripe_r | mirror("x")
+_nose_band = pipe(0.145, 0.118, 0.10) | rot(90, 0, 0) | move(0, 2.74, 0.02)
+_spine_stripe_fwd = box(0.11, 0.42, 0.032) | move(0, 0.28, 0.575)
+_spine_stripe_aft_r = box(0.055, 0.96, 0.032) | move(0.285, -1.24, 0.578)
+_spine_stripe_aft_l = _spine_stripe_aft_r | mirror("x")
+orange_trim = union([_chine_stripe_r, _chine_stripe_l, _nose_band, _spine_stripe_fwd, _spine_stripe_aft_r, _spine_stripe_aft_l]) | mat("valkyrie_nasa_orange", color=(0.94, 0.34, 0.10), metallic=0.14, roughness=0.30) | group("starship/trim")
+
+# Dorsal docking hatch & cooling louver ribs behind cockpit
+_hatch_ring = pipe(0.20, 0.14, 0.05, segs=16) | move(0, -0.25, 0.605)
+_hatch_cap = cyl(0.138, 0.045, segs=12, axis="z") | move(0, -0.25, 0.595)
+_louver = box(0.42, 0.068, 0.038) | mat("valkyrie_dark_alloy", color=(0.28, 0.32, 0.38), metallic=0.86, roughness=0.34)
+spine_louvers = inst(_louver, at=[(0, -0.96 - i * 0.20, 0.585) for i in range(4)], group="starship/hull", name="louver")
+dorsal_hatch = union([_hatch_ring, _hatch_cap]) | mat("valkyrie_dark_alloy", color=(0.30, 0.34, 0.40), metallic=0.86, roughness=0.32) | group("starship/hull")
+
+# === 4. Beveled Panoramic Glass Cockpit Canopy ===
+_canopy_coaming = loft([
+  (0.46, [(-0.42, -0.34), (-0.31, -0.50), (0.31, -0.50), (0.42, -0.34)]),
+  (1.06, [(-0.37, -0.32), (-0.27, -0.46), (0.27, -0.46), (0.37, -0.32)]),
+  (1.74, [(-0.26, -0.18), (-0.18, -0.27), (0.18, -0.27), (0.26, -0.18)]),
+]) | rot(-90, 0, 0) | mat("valkyrie_coaming", color=(0.20, 0.23, 0.28), metallic=0.82, roughness=0.38) | group("starship/cockpit")
+
+_canopy_glass = loft([
+  (0.56, [(-0.34, -0.36), (-0.24, -0.56), (0.24, -0.56), (0.34, -0.36)]),
+  (1.02, [(-0.30, -0.34), (-0.20, -0.54), (0.20, -0.54), (0.30, -0.34)]),
+  (1.48, [(-0.24, -0.26), (-0.15, -0.40), (0.15, -0.40), (0.24, -0.26)]),
+  (1.80, [(-0.14, -0.17), (-0.08, -0.22), (0.08, -0.22), (0.14, -0.17)]),
+]) | rot(-90, 0, 0)
+canopy_glass = _canopy_glass | mat("valkyrie_canopy_glass", color=(0.06, 0.26, 0.52), metallic=0.36, roughness=0.07, emissive=(0.04, 0.16, 0.34)) | group("starship/cockpit")
+
+# Canopy mullion frame ribs (snugly flush with front sapphire glass slope)
+_mullion_c = box(0.032, 0.48, 0.028) | rot(-27, 0, 0) | move(0, 1.44, 0.395)
+_mullion_l = box(0.028, 0.42, 0.026) | rot(-26, 0, -14) | move(-0.18, 1.32, 0.405)
+_mullion_r = _mullion_l | mirror("x")
+canopy_frames = union([_mullion_c, _mullion_l, _mullion_r]) | mat("valkyrie_frame_dark", color=(0.16, 0.19, 0.24), metallic=0.88, roughness=0.28) | group("starship/cockpit")
+
+# === 5. Swept Delta Main Wings & Forward Canards ===
+_wing_r_core = extrude2d([
+  (0.62,  0.58),
+  (2.14, -1.10),
+  (2.14, -1.78),
+  (1.50, -1.86),
+  (0.62, -1.94),
+], -0.055, 0.055, plane="xy") | bevel(top_rim, 0.018, 1) | bevel(bottom_rim, 0.018, 1)
+_wing_l_core = _wing_r_core | mirror("x")
+main_wings = union([_wing_r_core, _wing_l_core]) | mat("valkyrie_wing_ivory", color=(0.89, 0.88, 0.85), metallic=0.16, roughness=0.36) | group("starship/wings")
+
+# Dark thermal leading edge strips on delta wings
+_le_r = extrude2d([
+  (0.62,  0.62),
+  (2.14, -1.04),
+  (2.14, -1.22),
+  (0.62,  0.40),
+], -0.058, 0.058, plane="xy") | bevel(all, 0.01, 1)
+_le_l = _le_r | mirror("x")
+wing_leading_edges = union([_le_r, _le_l]) | mat("valkyrie_lead_edge", color=(0.18, 0.21, 0.26), metallic=0.78, roughness=0.40) | group("starship/wings")
+
+# Orange accent bands near outer delta panels
+_ws_r = extrude2d([
+  (1.38, -0.34),
+  (1.62, -0.60),
+  (1.62, -1.82),
+  (1.38, -1.85),
+], 0.048, 0.072, plane="xy")
+_ws_l = _ws_r | mirror("x")
+wing_stripes = union([_ws_r, _ws_l]) | mat("valkyrie_nasa_orange", color=(0.94, 0.34, 0.10), metallic=0.14, roughness=0.30) | group("starship/trim")
+
+# Sleek forward canards
+_canard_r = extrude2d([
+  (0.38, 1.88),
+  (0.92, 1.44),
+  (0.92, 1.24),
+  (0.42, 1.38),
+], -0.028, 0.028, plane="xy") | bevel(all, 0.008, 1)
+_canard_l = _canard_r | mirror("x")
+forward_canards = union([_canard_r, _canard_l]) | mat("valkyrie_wing_ivory", color=(0.89, 0.88, 0.85), metallic=0.16, roughness=0.36) | group("starship/wings")
+
+# === 6. Wingtip Sensor Pods & Amber / Cyan Nav Beacons ===
+_pod_cyl = cyl(0.084, 0.86, segs=12, axis="y") | move(2.16, -1.44, 0.0)
+_pod_nose = cone(0.084, 0.022, 0.22, segs=12) | rot(-90, 0, 0) | move(2.16, -0.90, 0.0)
+_pod_tail = cone(0.084, 0.036, 0.16, segs=12) | rot(90, 0, 0) | move(2.16, -1.95, 0.0)
+_pod_collar = pipe(0.098, 0.072, 0.10, segs=12) | rot(90, 0, 0) | move(2.16, -1.18, 0.0)
+_pod_antenna = cyl(0.012, 0.30, segs=8, axis="y") | move(2.16, -0.72, 0.0)
+_pod_r = union([_pod_cyl, _pod_nose, _pod_tail, _pod_collar, _pod_antenna])
+_pod_l = _pod_r | mirror("x")
+wingtip_pods = union([_pod_r, _pod_l]) | mat("valkyrie_slate_titanium", color=(0.24, 0.28, 0.34), metallic=0.82, roughness=0.34) | group("starship/wings")
+
+# Port amber beacon (-X) and Starboard cyan beacon (+X)
+port_nav_beacon = sphere(0.056, segs=10, rings=8) | move(-2.22, -1.36, 0.06) | mat("valkyrie_beacon_amber", color=(1.0, 0.62, 0.12), metallic=0.10, roughness=0.15, emissive=(1.0, 0.56, 0.08)) | group("starship/beacons")
+stbd_nav_beacon = sphere(0.056, segs=10, rings=8) | move( 2.22, -1.36, 0.06) | mat("valkyrie_beacon_cyan", color=(0.14, 0.92, 1.0), metallic=0.10, roughness=0.15, emissive=(0.10, 0.86, 1.0)) | group("starship/beacons")
+
+# === 7. Twin Canted Dorsal Vertical Stabilizers + Dorsal Comms Dish ===
+_fin_core = extrude2d([
+  (-1.02, 0.00),
+  (-1.82, 0.82),
+  (-2.18, 0.82),
+  (-2.06, 0.00),
+], -0.04, 0.04, plane="yz") | bevel(all, 0.01, 1)
+_fin_r = _fin_core | rot(0, 24, 0) | move(0.62, 0.0, 0.24)
+_fin_l = _fin_r | mirror("x")
+tail_fins = union([_fin_r, _fin_l]) | mat("valkyrie_ivory", color=(0.91, 0.90, 0.87), metallic=0.14, roughness=0.34) | group("starship/tail")
+
+# Orange fin tip accent stripes
+_fin_tip = extrude2d([
+  (-1.66, 0.66),
+  (-1.82, 0.83),
+  (-2.18, 0.83),
+  (-2.14, 0.66),
+], -0.044, 0.044, plane="yz")
+_fin_tip_r = _fin_tip | rot(0, 24, 0) | move(0.62, 0.0, 0.24)
+_fin_tip_l = _fin_tip_r | mirror("x")
+tail_fin_tips = union([_fin_tip_r, _fin_tip_l]) | mat("valkyrie_nasa_orange", color=(0.94, 0.34, 0.10), metallic=0.14, roughness=0.30) | group("starship/trim")
+
+# Tail fin dorsal strobe tips
+tail_strobe_l = sphere(0.036, segs=8, rings=6) | move(-0.96, -2.02, 1.00) | mat("valkyrie_strobe_amber", color=(1.0, 0.68, 0.22), metallic=0.1, roughness=0.18, emissive=(0.95, 0.56, 0.14)) | group("starship/beacons")
+tail_strobe_r = sphere(0.036, segs=8, rings=6) | move( 0.96, -2.02, 1.00) | mat("valkyrie_strobe_cyan", color=(0.24, 0.94, 1.0), metallic=0.1, roughness=0.18, emissive=(0.16, 0.86, 1.0)) | group("starship/beacons")
+
+# Small dorsal high-gain comms dish mounted aft of hatch
+_dish_mast = cyl(0.028, 0.26, segs=10, axis="z") | move(0.32, -0.68, 0.60)
+_dish_profile = [
+  (0.0, 0.0), (0.07, 0.008), (0.14, 0.028), (0.20, 0.068),
+  (0.19, 0.082), (0.12, 0.038), (0.05, 0.018), (0.0, 0.014),
+]
+_dish_cup = revolve(_dish_profile, segs=16) | rot(-58, 12, 0) | move(0.32, -0.62, 0.72)
+_dish_feed = cyl(0.01, 0.14, segs=8, axis="z") | rot(-58, 12, 0) | move(0.33, -0.57, 0.75)
+comms_dish = union([_dish_mast, _dish_cup, _dish_feed]) | mat("valkyrie_comms_gold", color=(0.86, 0.72, 0.36), metallic=0.76, roughness=0.28) | group("starship/comms")
+
+# === 8. Twin Outboard Ion Thruster Nacelles (intake cowlings, heat-sink vanes, glowing rings) ===
+_nacelle_shell = cyl(0.245, 1.62, segs=14, axis="y") | move(1.12, -1.32, 0.02)
+_nacelle_intake = pipe(0.275, 0.195, 0.26, segs=14) | rot(90, 0, 0) | move(1.12, -0.44, 0.02)
+_nacelle_nozzle = cone(0.24, 0.195, 0.26, segs=14) | rot(-90, 0, 0) | move(1.12, -2.23, 0.02)
+_nacelle_pylon = box(0.36, 0.96, 0.14) | move(0.84, -1.36, 0.02)
+_nac_r = union([_nacelle_shell, _nacelle_intake, _nacelle_nozzle, _nacelle_pylon])
+_nac_l = _nac_r | mirror("x")
+nacelle_bodies = union([_nac_r, _nac_l]) | mat("valkyrie_nacelle_titanium", color=(0.30, 0.34, 0.40), metallic=0.84, roughness=0.32) | group("starship/propulsion")
+
+# Nacelle inner dark intake throat cores
+_intake_core_r = cyl(0.188, 0.06, segs=12, axis="y") | move(1.12, -0.46, 0.02)
+_intake_core_l = _intake_core_r | mirror("x")
+nacelle_intakes = union([_intake_core_r, _intake_core_l]) | mat("valkyrie_intake_dark", color=(0.08, 0.10, 0.14), metallic=0.60, roughness=0.50) | group("starship/propulsion")
+
+# Heat-sink radiator vanes along each outboard nacelle (instanced radially)
+_vane_proto = box(0.12, 0.68, 0.022) | bevel(all, 0.005, 1) | mat("valkyrie_heatsink", color=(0.18, 0.21, 0.26), metallic=0.90, roughness=0.30)
+_vane_angles = [0, 60, 120, 180, 240, 300]
+_vane_pos_r = [(1.12 + 0.255 * cos(a * pi / 180), -1.52, 0.02 + 0.255 * sin(a * pi / 180)) for a in _vane_angles]
+_vane_rot_r = [(0, -a, 0) for a in _vane_angles]
+_vane_pos_l = [(-1.12 + 0.255 * cos(a * pi / 180), -1.52, 0.02 + 0.255 * sin(a * pi / 180)) for a in _vane_angles]
+_vane_rot_l = [(0, -a, 0) for a in _vane_angles]
+nacelle_vanes_r = inst(_vane_proto, at=_vane_pos_r, rot=_vane_rot_r, group="starship/propulsion", name="vane_r")
+nacelle_vanes_l = inst(_vane_proto, at=_vane_pos_l, rot=_vane_rot_l, group="starship/propulsion", name="vane_l")
+
+# Outboard glowing cyan aft ion thruster rings + warm amber inner cores (exposed aft past nozzle lip)
+_ion_ring_r = pipe(0.195, 0.125, 0.07, segs=16) | rot(90, 0, 0) | move(1.12, -2.38, 0.02)
+_ion_ring_l = _ion_ring_r | mirror("x")
+nacelle_ion_rings = union([_ion_ring_r, _ion_ring_l]) | mat("valkyrie_ion_cyan", color=(0.20, 0.90, 1.0), metallic=0.12, roughness=0.14, emissive=(0.14, 0.82, 1.0)) | group("starship/propulsion")
+
+_ion_core_r = cyl(0.118, 0.055, segs=12, axis="y") | move(1.12, -2.40, 0.02)
+_ion_core_l = _ion_core_r | mirror("x")
+nacelle_ion_cores = union([_ion_core_r, _ion_core_l]) | mat("valkyrie_ion_amber", color=(1.0, 0.66, 0.22), metallic=0.10, roughness=0.15, emissive=(0.98, 0.58, 0.14)) | group("starship/propulsion")
+
+# === 9. Central Main Thruster Bell ===
+_main_collar = pipe(0.39, 0.30, 0.14, segs=16) | rot(90, 0, 0) | move(0, -2.22, 0.02)
+_main_bell = cone(0.34, 0.42, 0.36, segs=16) | rot(-90, 0, 0) | move(0, -2.40, 0.02)
+_main_rib_a = pipe(0.39, 0.34, 0.05, segs=16) | rot(90, 0, 0) | move(0, -2.36, 0.02)
+_main_rib_b = pipe(0.43, 0.38, 0.05, segs=16) | rot(90, 0, 0) | move(0, -2.53, 0.02)
+main_thruster_bell = union([_main_collar, _main_bell, _main_rib_a, _main_rib_b]) | mat("valkyrie_thruster_bell", color=(0.22, 0.25, 0.30), metallic=0.88, roughness=0.32) | group("starship/propulsion")
+
+# Exposed aft glow ring & inner plasma core (flush past bell end face at -2.58)
+main_thruster_ring = pipe(0.365, 0.225, 0.06, segs=18) | rot(90, 0, 0) | move(0, -2.59, 0.02) | mat("valkyrie_main_ion_cyan", color=(0.28, 0.94, 1.0), metallic=0.10, roughness=0.12, emissive=(0.22, 0.88, 1.0)) | group("starship/propulsion")
+main_thruster_core = cyl(0.215, 0.055, segs=14, axis="y") | move(0, -2.605, 0.02) | mat("valkyrie_main_ion_amber", color=(1.0, 0.72, 0.28), metallic=0.10, roughness=0.12, emissive=(1.0, 0.64, 0.16)) | group("starship/propulsion")
+
+# === 10. Forward & Aft RCS Thruster Blocks (instanced) ===
+_rcs_block = box(0.08, 0.14, 0.06) | bevel(all, 0.008, 1) | mat("valkyrie_dark_alloy", color=(0.28, 0.32, 0.38), metallic=0.84, roughness=0.36)
+rcs_pods = inst(
+  _rcs_block,
+  at=[(-0.32, 1.98, 0.06), (0.32, 1.98, 0.06), (-0.70, -1.86, -0.14), (0.70, -1.86, -0.14)],
+  group="starship/rcs",
+  name="rcs",
+)
