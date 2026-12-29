@@ -8,9 +8,12 @@ import {
 } from '../src/astronomy/deepSkyCatalog';
 import {
   computeApproachCameraState,
+  computeThirdPersonChaseCamera,
   createFlightStateFromOrbit,
   getFlightBasis,
+  stepAutopilotFlight,
   stepFlightCamera,
+  type FlightCameraState,
 } from '../src/astronomy/flightMath';
 import { parseAsteroidsFeed } from '../src/services/spaceFeeds';
 
@@ -154,5 +157,125 @@ describe('flightMath & deepSkyCatalog & real JPL asteroids', () => {
     expect(cssSrc).toMatch(/backdrop-filter\s*:\s*none/i);
     expect(cssSrc).toContain(":root[data-theme='light']");
     expect(cssSrc).toContain(":root[data-theme='night']");
+  });
+
+  it('banks rollRad on lateral input, boosts thrustLevel up to 1.8, preserves viewMode, and damps roll to zero', () => {
+    let flight: FlightCameraState = {
+      ...createFlightStateFromOrbit(0, 0, 30),
+      viewMode: 'third-person',
+    };
+
+    for (let i = 0; i < 20; i++) {
+      flight = stepFlightCamera(
+        flight,
+        { forward: 1, right: 1, up: 0, boost: true },
+        0.025,
+        0,
+        950,
+      ).state;
+    }
+
+    expect(flight.viewMode).toBe('third-person');
+    expect(flight.boostActive).toBe(true);
+    expect(flight.thrustLevel).toBeGreaterThan(1.0);
+    expect(flight.thrustLevel).toBeLessThanOrEqual(1.8);
+    expect(flight.rollRad).toBeGreaterThan(0.15);
+
+    // Release input -> roll and thrust damp cleanly back to 0
+    for (let i = 0; i < 90; i++) {
+      flight = stepFlightCamera(
+        flight,
+        { forward: 0, right: 0, up: 0, boost: false },
+        0.03,
+        0,
+        950,
+      ).state;
+    }
+    expect(flight.boostActive).toBe(false);
+    expect(flight.thrustLevel).toBe(0);
+    expect(flight.rollRad).toBe(0);
+  });
+
+  it('positions 3rd-person spring-arm chase camera behind the ship with finite vectors and damping', () => {
+    const ship = {
+      ...createFlightStateFromOrbit(0, 0, 40),
+      rollRad: 0.3,
+    };
+    const basis = getFlightBasis(ship.yawRad, ship.pitchRad);
+
+    const first = computeThirdPersonChaseCamera(ship, null, 0.016, 5.4, 1.65);
+    for (const v of [first.cameraPos, first.lookAt, first.cameraUp]) {
+      expect(Number.isFinite(v.x)).toBe(true);
+      expect(Number.isFinite(v.y)).toBe(true);
+      expect(Number.isFinite(v.z)).toBe(true);
+    }
+
+    // Camera must sit behind the ship along -forward
+    const relX = first.cameraPos.x - ship.pos.x;
+    const relY = first.cameraPos.y - ship.pos.y;
+    const relZ = first.cameraPos.z - ship.pos.z;
+    const behindDot = relX * basis.forward.x + relY * basis.forward.y + relZ * basis.forward.z;
+    expect(behindDot).toBeCloseTo(-5.4, 3);
+
+    // LookAt must sit ahead of the ship
+    const aheadDot =
+      (first.lookAt.x - ship.pos.x) * basis.forward.x +
+      (first.lookAt.y - ship.pos.y) * basis.forward.y +
+      (first.lookAt.z - ship.pos.z) * basis.forward.z;
+    expect(aheadDot).toBeGreaterThan(0);
+
+    // cameraUp must remain unit length
+    expect(Math.hypot(first.cameraUp.x, first.cameraUp.y, first.cameraUp.z)).toBeCloseTo(1, 5);
+
+    // Spring-arm damping lags smoothly between previous and target pose
+    const farPrev = { x: ship.pos.x + 20, y: ship.pos.y + 10, z: ship.pos.z + 20 };
+    const damped = computeThirdPersonChaseCamera(ship, farPrev, 0.016, 5.4, 1.65);
+    const distToPrev = Math.hypot(
+      damped.cameraPos.x - farPrev.x,
+      damped.cameraPos.y - farPrev.y,
+      damped.cameraPos.z - farPrev.z,
+    );
+    const distToTarget = Math.hypot(
+      damped.cameraPos.x - first.cameraPos.x,
+      damped.cameraPos.y - first.cameraPos.y,
+      damped.cameraPos.z - first.cameraPos.z,
+    );
+    expect(distToPrev).toBeGreaterThan(0.5);
+    expect(distToTarget).toBeGreaterThan(0.5);
+  });
+
+  it('converges autopilot smoothly onto target standoff distance and clears autopilotTarget', () => {
+    let flight = createFlightStateFromOrbit(10, 20, 60);
+    const target = { x: 18, y: 12, z: -28 };
+    const standoff = 6.0;
+    let arrived = false;
+
+    for (let i = 0; i < 400; i++) {
+      const step = stepAutopilotFlight(flight, target, standoff, 0.03, 0, 900);
+      flight = step.state;
+      if (step.arrived) {
+        arrived = true;
+        break;
+      }
+    }
+
+    expect(arrived).toBe(true);
+    expect(flight.autopilotTarget).toBeNull();
+    expect(flight.boostActive).toBe(false);
+    expect(flight.thrustLevel).toBe(0);
+    const dist = Math.hypot(
+      flight.pos.x - target.x,
+      flight.pos.y - target.y,
+      flight.pos.z - target.z,
+    );
+    expect(dist).toBeCloseTo(standoff, 1);
+
+    const basis = getFlightBasis(flight.yawRad, flight.pitchRad);
+    const aimDot =
+      (basis.forward.x * (target.x - flight.pos.x) +
+        basis.forward.y * (target.y - flight.pos.y) +
+        basis.forward.z * (target.z - flight.pos.z)) /
+      dist;
+    expect(aimDot).toBeCloseTo(1, 4);
   });
 });

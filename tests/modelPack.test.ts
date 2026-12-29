@@ -15,6 +15,7 @@ const EXPECTED_SLOTS: readonly ModelSlot[] = [
   'issStation',
   'deepSpaceProbe',
   'observatoryDome',
+  'explorerStarship',
 ];
 const MAX_GLB_BYTES = 500 * 1024;
 const GLTF_BINARY_MAGIC = 0x46546c67; // "glTF" little-endian
@@ -28,6 +29,7 @@ describe('modelPack manifest & local GLB assets', () => {
     expect(isSafeRelativeModelPath('./models/iss-station.glb')).toBe(true);
     expect(isSafeRelativeModelPath('./models/deep-space-probe.glb')).toBe(true);
     expect(isSafeRelativeModelPath('./models/observatory-dome.glb')).toBe(true);
+    expect(isSafeRelativeModelPath('./models/explorer-starship.glb')).toBe(true);
     expect(isSafeRelativeModelPath('./models/v2_probe.01.glb')).toBe(true);
   });
 
@@ -92,7 +94,7 @@ describe('modelPack manifest & local GLB assets', () => {
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
   });
 
-  it('registers all 3 real GLB models with valid glTF 2.0 magic and size < 500 KB', () => {
+  it('registers all 4 real GLB models with valid glTF 2.0 magic and size < 500 KB', () => {
     expect(fs.existsSync(MANIFEST_PATH)).toBe(true);
     const raw: unknown = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
     const manifest = parseModelManifest(raw);
