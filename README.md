@@ -1,82 +1,85 @@
-# Sky Radar — 3D Planetarium & Orbital Telemetry
+# Sky Radar — Planetário & Observatório Espacial 3D
 
-Sky Radar is a 100% static, mobile-first 3D planetarium and space observatory built with Three.js, TypeScript, Vite, and `astronomy-engine`. It runs completely client-side and deploys directly to GitHub Pages: [sena-mp4.github.io/sky-radar](https://sena-mp4.github.io/sky-radar/).
+Sky Radar é um planetário e observatório espacial **100% estático e mobile-first**, construído com Three.js, TypeScript, Vite e `astronomy-engine`. Roda inteiramente no navegador e é publicado diretamente no GitHub Pages: [sena-mp4.github.io/sky-radar](https://sena-mp4.github.io/sky-radar/).
 
-## Overview
+## Modos e Recursos
 
-The interface combines matte obsidian instrument chrome (`#0B0D12` / `#131720`) with warm archival ivory field dossiers (`#F4EFE6` / `#EAE3D5`), a 4-band ARC spectrum stripe (`#00B4D8`, `#2EC4B6`, `#FFC400`, `#E85A24`), and a 5-tab mobile bottom dock that scales up to a mission-control layout on desktop. Three themes (`dark`, `light`, and `night` for dark-adapted stargazing) are built in.
+- **Quatro modos de visualização:**
+  - **Terra (`1` — Órbita):** globo terrestre 3D com texturas NASA Visible Earth (Blue Marble, luzes noturnas Black Marble, normal/specular e nuvens), terminador solar, 28 marcos globais estilo mapa terrestre (`src/astronomy/earthLandmarks.ts`), linha orbital inclinada da ISS e asteroides próximos.
+  - **Sistema Solar (`2`):** visão heliocêntrica com texturas reais dos planetas, luas principais, sombras nos anéis de Saturno e plasma solar em `HIGH`.
+  - **Via Láctea Viva (`3`):** galáxia espiral barrada com 4 braços logarítmicos, rotação diferencial em GPU, nuvens de nebulosa, Sagittarius A*, galáxias satélites (Nuvens de Magalhães e Andrômeda M31) e 14 marcos clicáveis (`src/astronomy/galaxyMath.ts`), incluindo mergulho direto do Sol para o Sistema Solar.
+  - **Céu 360° (`4` — Superfície):** abóbada celeste alinhada ao horizonte real (`+Y` zênite, `−Z` Norte, `+X` Leste, `+Z` Sul, `−X` Oeste), 5.044 estrelas, 89 constelações, objetos Messier/NGC e orientação opcional por bússola.
+- **Nave Valkyrie-IX em 3ª Pessoa (`B`):** modelo CAD `.glb` produzido com `wrong-nebula` / Sculta (com fallback procedural em `src/renderer/spacecraftModels.ts`), câmera de perseguição em mola, inclinação lateral em curvas, piloto automático até alvos selecionados, alternância entre **3ª Pessoa** e **Cabine**, além de pad de direção e impulso para toque no celular.
+- **Quatro temas visuais (`T`):** `ARC DARK`, `PAPER LIGHT`, `RED NIGHT` (visão noturna astronômica) e `PAPERCRAFT` (papel-cartão fosco marfim `#F3EBDC` com contornos sépia `#2B2118` e tintas cobalto/ocre/terracota, inspirado em `xikhar/papercraft`, acompanhado por sombreamento 3D fosco opcional).
+- **ISS ao vivo e asteroides reais:** consulta `api.wheretheiss.at` em intervalos de no mínimo 15 s (pausada em segundo plano) e lê `public/data/asteroids.json` atualizado diariamente via GitHub Actions (NASA NeoWs com fallback JPL CAD sem chave).
+- **Omnisearch de Catálogo (`/`):** filtra planetas, marcos da Via Láctea, marcos da Terra, asteroides NEOs/PHA, objetos de céu profundo, estrelas e naves.
+- **PWA offline:** caminhos relativos `./`, `manifest.webmanifest` e service worker (`public/sw.js`).
 
-## Features
+## Níveis de Qualidade Gráfica (`Q`)
 
-- **Three view modes:** Orbit (3D Earth globe with Natural Earth coastlines, clouds, night lights, solar terminator, ISS, and near-Earth asteroids), Solar System (heliocentric planets with compressed orbital radii, major moons, and Saturn ring shadows), and Surface (360-degree sky dome aligned to `+Y` zenith, `-Z` North, `+X` East, `+Z` South, and `-X` West).
-- **Astronomical catalog:** 5,044 stars (`public/data/stars.json`, under 200 KB), 89 constellations, deep-sky Messier/NGC objects (`src/astronomy/deepSkyCatalog.ts`), the Sun, Moon phase, and planets Mercury through Neptune calculated with `astronomy-engine`.
-- **Live ISS tracking:** polls `api.wheretheiss.at` at intervals of at least 15 seconds (paused when the tab is hidden) and computes topocentric elevation, azimuth, and slant range.
-- **Near-Earth asteroids:** reads `public/data/asteroids.json`, updated daily by GitHub Actions (`.github/workflows/update-asteroids.yml`) using NASA NeoWs with a keyless NASA/JPL CAD API fallback.
-- **Mobile-first controls:** 5-tab thumb dock (`Explorar`, `Catálogo`, `Radar`, `Tempo`, `Sistema`), multi-touch pan/pinch, safe-area inset support, optional device compass orientation (`src/platform/device.ts`), and keyboard shortcuts (`1/2/3`, `/`, `Space`, `Q`, `T`, `V`, `R`, `C`, `G`, `L`, `N`, `X`, `H`, `F`, `Esc`).
-- **Offline PWA:** relative `./` asset paths, `manifest.webmanifest`, and service worker caching (`public/sw.js`).
+Alternáveis no painel **Sistema** (`data-quality="low" | "medium" | "high"`):
 
-## Graphics Quality Tiers
-
-Users can switch between three presets in the System panel (`data-quality="low" | "medium" | "high"`):
-
-| Tier | Rendering & DPR | Textures | Key Visual Features | CSS Glass (`backdrop-filter`) |
+| Perfil | Renderização e DPR | Estrelas da Galáxia | Recursos Visuais | Vidro CSS (`backdrop-filter`) |
 | :--- | :--- | :--- | :--- | :--- |
-| **LOW** | Dirty-flag only (0 FPS idle), `antialias: false`, `maxDpr <= 1.25` | Earth `512×256`, planets `256×128` | Solid low-poly meshes, simplified shading, basic starfield | Disabled (`none`) |
-| **MEDIUM** | Up to 30 FPS animated, `maxDpr <= 1.5` | Earth `1024×512`, planets `512×256` | Clouds, city lights, atmosphere Fresnel, smoother planet spheres | Disabled (`none`, matte) |
-| **HIGH** | Up to 60 FPS smooth, `antialias: true`, `maxDpr <= 2.0` | Earth `2048×1024`, planets `1024×512` | Full GLSL shaders: Sun plasma & corona, Saturn ring shadows, star scintillation | Refined translucent glass |
+| **ECO (`low`)** | Sob demanda (0 FPS ocioso), `antialias: false`, `maxDpr <= 1.25` | 4.500 | Shaders simples, sem nuvens/efeitos DOM extras | Desligado (`none`) |
+| **MED (`medium`)** | Até 30 FPS animado, `antialias: true`, `maxDpr <= 1.5` | 18.000 | Nuvens, luzes noturnas, normal maps e trilhas de velocidade | Fosco leve (`blur(8px)`) |
+| **HIGH (`high`)** | Até 60 FPS suave, `antialias: true`, `maxDpr <= 2.0` | 42.000 | Plasma solar, sombras de anéis, cintilação estelar e tone mapping | Translúcido (`blur(14px)`) |
 
-`ctx.shadowBlur` is avoided across Canvas 2D rendering in every tier.
+`ctx.shadowBlur` não é utilizado em nenhum Canvas 2D.
 
-## 3D Asset Pipeline (wrong-nebula / Sculta)
+## Atalhos de Teclado
 
-Static spacecraft and observatory `.glb` models are authored locally as Sculta-Pipe scripts in `scripts/models/` using the `wrong-nebula` toolchain (`Sculta` for parametric CAD modeling and glTF 2.0 export, with `Hullyeah` and `Planner` available for mesh conditioning and orchestration) and stored in `public/models/`.
+| Tecla | Ação |
+| :--- | :--- |
+| `1` / `2` / `3` / `4` | Terra / Sistema Solar / Via Láctea / Céu 360° |
+| `V` | Ciclar entre os 4 modos |
+| `B` | Ativar/desativar nave Valkyrie-IX (3ª pessoa) |
+| `/` | Abrir busca no catálogo |
+| `Space` | Play / Pause no controle temporal |
+| `Q` | Alternar qualidade gráfica (`ECO` / `MED` / `HIGH`) |
+| `T` | Alternar tema visual |
+| `F` | Voar / aproximar do alvo selecionado |
+| `R` | Resetar câmera |
+| `C` / `G` / `L` / `N` | Constelações / Grade / Rótulos / Asteroides |
+| `Esc` | Fechar gaveta, cancelar piloto automático ou soltar mira |
 
-- Registered in `public/models/manifest.json` using strictly relative `./models/*.glb` paths.
-- Loaded through `GLTFLoader` in `src/renderer/modelPack.ts` with caching and clean `dispose()`.
-- Backed by articulated procedural Three.js fallbacks in `src/renderer/spacecraftModels.ts` when offline or if a `.glb` fails to load.
+## Pipeline 3D (`wrong-nebula` / Sculta)
 
-## Security and Privacy
+Os modelos `.glb` em `public/models/` (ISS, sonda espacial, observatório e nave `explorer-starship.glb` Valkyrie-IX) são gerados localmente a partir dos scripts em `scripts/models/`, registrados em `public/models/manifest.json` com caminhos relativos `./models/*.glb` e respaldados por geometria procedural em `src/renderer/spacecraftModels.ts` para uso offline.
 
-- **No frontend secrets:** `NASA_API_KEY` is never stored in `src/` or `VITE_*` variables. It is read only inside `.github/workflows/update-asteroids.yml` via `${{ secrets.NASA_API_KEY }}`.
-- **Content Security Policy:** production builds inject a strict CSP in `vite.config.ts` (`default-src 'self'`, `script-src 'self'`, `object-src 'none'`, `base-uri 'none'`, `connect-src 'self' https://api.wheretheiss.at`).
-- **Local-only privacy:** no cookies, no `localStorage` or `sessionStorage`, and no tracking. Geolocation and compass sensors stay strictly in browser memory, with fallback to Teresina, PI (`-5.09, -42.80`) and manual city presets.
-- **Safe rendering:** external feed fields are sanitized and written via `textContent`, with zero `eval` or `document.write`.
+## Segurança e Privacidade
 
-## Local Development
+- **Sem chaves no front-end:** `NASA_API_KEY` nunca vai para `src/` ou variáveis `VITE_*`. É usada apenas em `.github/workflows/update-asteroids.yml` via `${{ secrets.NASA_API_KEY }}`.
+- **CSP estrita:** `vite.config.ts` injeta `default-src 'self'`, `script-src 'self'`, `object-src 'none'`, `base-uri 'none'` e `connect-src 'self' https://api.wheretheiss.at`.
+- **Privacidade local:** sem cookies, `localStorage`, `sessionStorage` ou rastreamento. Geolocalização e bússola permanecem em memória local, com fallback para Teresina, PI (`-5.09, -42.80`).
+- **Renderização segura:** dados dinâmicos são inseridos via `textContent`, sem `eval` nem `document.write`.
+
+## Desenvolvimento Local
 
 ```bash
 npm install
-npm run dev      # Local dev server (http://localhost:5173/)
-npm run test     # Vitest unit, security, and asset checks
+npm run dev      # Servidor local (http://localhost:5173/)
+npm run test     # Testes Vitest (astronomia, segurança, ativos)
 npm run verify   # tsc --noEmit && vitest run && vite build
 ```
 
-## GitHub Pages Deploy
+## Publicação no GitHub Pages
 
-1. In **Settings > Secrets and variables > Actions**, add `NASA_API_KEY` (optional; if omitted, `scripts/fetch-asteroids.mjs` falls back to the keyless NASA/JPL CAD API).
-2. In **Settings > Pages**, set **Source** to **GitHub Actions**.
-3. Pushes to `main` run [deploy.yml](.github/workflows/deploy.yml), executing `npm run verify` and deploying `dist/`.
-4. [update-asteroids.yml](.github/workflows/update-asteroids.yml) refreshes `public/data/asteroids.json` daily.
+1. Em **Settings > Secrets and variables > Actions**, adicione `NASA_API_KEY` (opcional; na ausência, `scripts/fetch-asteroids.mjs` usa o fallback NASA/JPL CAD sem chave).
+2. Em **Settings > Pages**, defina **Source** como **GitHub Actions**.
+3. Pushes na branch `main` executam [deploy.yml](.github/workflows/deploy.yml) e publicam `dist/`.
+4. [update-asteroids.yml](.github/workflows/update-asteroids.yml) atualiza `public/data/asteroids.json` diariamente.
 
-## Mobile Packaging (Capacitor)
+## Créditos e Licenças
 
-Device sensors, geolocation, and lifecycle hooks live in [src/platform/device.ts](src/platform/device.ts), so `dist/` can be packaged with Capacitor:
-
-```bash
-npm run build
-npm install @capacitor/core @capacitor/cli
-npx cap init "Sky Radar" com.skyradar.app --web-dir dist
-npx cap add android
-npx cap sync
-npx cap open android
-```
-
-## Credits and Licenses
-
-- **3D Rendering:** [Three.js](https://threejs.org/) (MIT License)
-- **Astronomy Engine:** [astronomy-engine](https://github.com/cosinekitty/astronomy) (MIT License)
-- **3D CAD Toolchain:** [wrong-nebula](https://github.com/wrong-nebula) (Sculta, Clipen, Hullyeah, BoneDry, Jolteon, Planner)
-- **Star & Constellation Catalogs:** derived from public HYG, Yale Bright Star, and d3-celestial datasets (CC BY-SA 4.0)
-- **Coastlines:** [Natural Earth](https://www.naturalearthdata.com/) 110m Coastline (Public Domain)
-- **Asteroid Data:** NASA NeoWs and JPL CAD APIs. Sky Radar is an independent project and is not affiliated with or endorsed by NASA.
-- **ISS Telemetry:** public API from `api.wheretheiss.at`
+- **Texturas da Terra:** NASA Visible Earth — Blue Marble & Black Marble (Domínio Público), empacotadas via exemplos do Three.js (MIT)
+- **Texturas de Planetas, Sol e Via Láctea:** [Solar System Scope](https://www.solarsystemscope.com/textures/) (CC BY 4.0)
+- **Renderização 3D:** [Three.js](https://threejs.org/) (MIT License)
+- **Skills e Referências 3D:** [CloudAI-X/threejs-skills](https://github.com/CloudAI-X/threejs-skills) (MIT License)
+- **Inspiração do Tema e Estilo Papercraft:** [xikhar/papercraft](https://github.com/xikhar/papercraft) (MIT License)
+- **Motor Astronômico:** [astronomy-engine](https://github.com/cosinekitty/astronomy) (MIT License)
+- **Catálogos Estelares e Constelações:** derivados dos conjuntos HYG, Yale Bright Star e d3-celestial (CC BY-SA 4.0)
+- **Linhas de Costa:** [Natural Earth](https://www.naturalearthdata.com/) 110m Coastline (Domínio Público)
+- **Dados de Asteroides:** NASA NeoWs e JPL CNEOS CAD API. Sky Radar é um projeto independente e não possui afiliação ou endosso da NASA.
+- **Telemetria da ISS:** API pública `api.wheretheiss.at`
+- **Pipeline CAD 3D:** `wrong-nebula` (Sculta, Clipen, Hullyeah, BoneDry, Jolteon, Planner)

@@ -1,19 +1,21 @@
 /* ==========================================================================
    SKY RADAR — ARC Raiders Cassette-Futurism × NASA Mission Control
-   Mobile-First · Dual-Surface (Obsidian + Warm Ivory Dossiers) · 3 Themes
+   Mobile-First · Dual-Surface (Obsidian + Warm Ivory) · 4 Themes (incl. Papercraft)
    ========================================================================== */
 
 :root {
   /* Obsidian Matte Telemetry Chrome */
   --bg-void: #07090d;
   --surface-base: #0b0d12;
-  --surface-panel: rgba(19, 23, 32, 0.94);
+  --surface-panel: rgba(16, 20, 29, 0.84);
   --surface-panel-solid: #131720;
   --surface-module: #1b202c;
   --surface-hover: #252c3b;
-  --border-subtle: rgba(234, 230, 220, 0.11);
-  --border-strong: rgba(234, 230, 220, 0.24);
+  --border-subtle: rgba(234, 230, 220, 0.12);
+  --border-strong: rgba(234, 230, 220, 0.26);
   --border-active: #ffc400;
+  --border-width: 1px;
+  --panel-shadow: 0 6px 20px rgba(0, 0, 0, 0.34);
 
   /* Dark Surface Ink */
   --text-primary: #eae6dc;
@@ -54,7 +56,13 @@
   --font-display: 'Chakra Petch', 'Segoe UI', system-ui, -apple-system, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
-  /* Layout Tokens */
+  /* 4px Spacing Scale & Layout Tokens */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
   --dock-height: 60px;
   --topbar-height: 46px;
   --tap-min: 44px;
@@ -69,13 +77,14 @@
 :root[data-theme='light'] {
   --bg-void: #e2e6ec;
   --surface-base: #eef1f5;
-  --surface-panel: rgba(244, 239, 230, 0.96);
+  --surface-panel: rgba(244, 239, 230, 0.90);
   --surface-panel-solid: #f4efe6;
   --surface-module: #e6dfd1;
   --surface-hover: #d8d0bf;
   --border-subtle: rgba(18, 20, 26, 0.14);
   --border-strong: rgba(18, 20, 26, 0.30);
   --border-active: #c94112;
+  --panel-shadow: 0 6px 18px rgba(18, 20, 26, 0.12);
 
   --text-primary: #12141a;
   --text-secondary: #3a3731;
@@ -109,13 +118,14 @@
 :root[data-theme='night'] {
   --bg-void: #050000;
   --surface-base: #0b0101;
-  --surface-panel: rgba(18, 3, 3, 0.95);
+  --surface-panel: rgba(18, 3, 3, 0.88);
   --surface-panel-solid: #120303;
   --surface-module: #1f0606;
   --surface-hover: #2d0909;
   --border-subtle: rgba(255, 72, 48, 0.22);
   --border-strong: rgba(255, 72, 48, 0.45);
   --border-active: #ff5a40;
+  --panel-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
 
   --text-primary: #ff7a66;
   --text-secondary: #d45a48;
@@ -151,20 +161,140 @@
   color-scheme: dark;
 }
 
+/* Papercraft Theme — Handcrafted Matte Cardstock (inspired by xikhar/papercraft) */
+:root[data-theme='papercraft'] {
+  --bg-void: #e2d5be;
+  --surface-base: #e7dcc7;
+  --surface-panel: #f3ebdc;
+  --surface-panel-solid: #f3ebdc;
+  --surface-module: #e7dcc7;
+  --surface-hover: #dccfb6;
+  --border-subtle: rgba(43, 33, 24, 0.28);
+  --border-strong: #2b2118;
+  --border-active: #b84a2d;
+  --border-width: 1.5px;
+  --panel-shadow: 3px 3px 0 rgba(43, 33, 24, 0.22);
+
+  --text-primary: #2b2118;
+  --text-secondary: #534435;
+  --text-muted: #6e5c4a;
+
+  --ivory-bg: #f3ebdc;
+  --ivory-surface: #e7dcc7;
+  --ivory-hover: #dccfb6;
+  --ivory-border: rgba(43, 33, 24, 0.28);
+  --ivory-border-strong: #2b2118;
+  --ivory-ink: #2b2118;
+  --ivory-muted: #5e4e3e;
+
+  --arc-cyan: #2c5e8a;
+  --arc-emerald: #2a7a68;
+  --arc-yellow: #c88a2e;
+  --arc-yellow-hover: #d89b3f;
+  --arc-orange: #b84a2d;
+
+  --signal-cyan: #2c5e8a;
+  --signal-green: #2a7a68;
+  --signal-amber: #c88a2e;
+  --signal-orange: #b84a2d;
+  --btn-primary-bg: #c88a2e;
+  --btn-primary-hover: #d89b3f;
+  --btn-primary-text: #1f1710;
+
+  --canopy-fill: rgba(231, 220, 199, 0.94);
+  --canopy-stroke: #2b2118;
+  --gauge-bg: #f3ebdc;
+  --reticle-bg: #f3ebdc;
+
+  color-scheme: light;
+}
+
 /* Tiered Quality Glass Scaling (Mandatory LOW = none) */
 :root[data-quality='low'] .hud-glass {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
 
+:root[data-quality='low'] {
+  --surface-panel: var(--surface-panel-solid);
+}
+
 :root[data-quality='medium'] .hud-glass {
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
+  backdrop-filter: blur(8px) saturate(1.1);
+  -webkit-backdrop-filter: blur(8px) saturate(1.1);
 }
 
 :root[data-quality='high'] .hud-glass {
-  backdrop-filter: blur(10px) saturate(1.15);
-  -webkit-backdrop-filter: blur(10px) saturate(1.15);
+  backdrop-filter: blur(14px) saturate(1.22);
+  -webkit-backdrop-filter: blur(14px) saturate(1.22);
+}
+
+/* Cardstock cut edges & flat warm drop offsets on Papercraft theme */
+:root[data-theme='papercraft'] .hud-glass {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border-color: #2b2118;
+  border-width: 1.5px;
+  box-shadow: 3px 3px 0 rgba(43, 33, 24, 0.22);
+}
+
+:root[data-theme='papercraft'] .ivory-dossier,
+:root[data-theme='papercraft'] .hud-panel,
+:root[data-theme='papercraft'] .flight-telemetry-strip,
+:root[data-theme='papercraft'] .flight-steer-pad,
+:root[data-theme='papercraft'] .flight-thrust-btn,
+:root[data-theme='papercraft'] .cockpit-transition {
+  border-color: #2b2118;
+  border-width: 1.5px;
+  box-shadow: 3px 3px 0 rgba(43, 33, 24, 0.22);
+}
+
+:root[data-theme='papercraft'] .mode-pill-btn.active {
+  background: #2c5e8a;
+  color: #f3ebdc;
+}
+
+:root[data-theme='papercraft'] .dock-tab.active {
+  background: #e7dcc7;
+  border-color: #2b2118;
+  color: #b84a2d;
+  box-shadow: 1.5px 1.5px 0 rgba(43, 33, 24, 0.22);
+}
+
+:root[data-theme='papercraft'] .cta-yellow,
+:root[data-theme='papercraft'] .cta-secondary,
+:root[data-theme='papercraft'] .cta-dark-btn,
+:root[data-theme='papercraft'] .filter-pill,
+:root[data-theme='papercraft'] .tier-btn,
+:root[data-theme='papercraft'] .city-chip,
+:root[data-theme='papercraft'] .catalog-item,
+:root[data-theme='papercraft'] .jump-btn {
+  border-color: #2b2118;
+  border-width: 1.5px;
+  box-shadow: 2px 2px 0 rgba(43, 33, 24, 0.16);
+}
+
+:root[data-theme='papercraft'] .cta-yellow:hover:not(:disabled),
+:root[data-theme='papercraft'] .cta-dark-btn:hover:not(:disabled),
+:root[data-theme='papercraft'] .catalog-item:hover {
+  box-shadow: 1px 1px 0 rgba(43, 33, 24, 0.22);
+}
+
+:root[data-theme='papercraft'] .planet-bar-fill.moon {
+  background: #6b5a48;
+}
+
+:root[data-theme='papercraft'] .toggle-pill.on,
+:root[data-theme='papercraft'] .tier-btn.active {
+  background: #2b2118;
+  color: #f3ebdc;
+  border-color: #2b2118;
+}
+
+:root[data-theme='papercraft'] .reticle-tag {
+  border-color: #2b2118;
+  border-width: 1.5px;
+  box-shadow: 2px 2px 0 rgba(43, 33, 24, 0.22);
 }
 
 /* Reset & Base */
@@ -575,6 +705,7 @@ select {
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
 }
 
 .topbar-pill {
@@ -584,12 +715,13 @@ select {
   height: 34px;
   padding: 0 9px;
   background: var(--surface-panel);
-  border: 1px solid var(--border-subtle);
+  border: var(--border-width) solid var(--border-subtle);
   border-radius: var(--radius-pill);
   font-family: var(--font-mono);
   font-size: 10px;
   color: var(--text-primary);
   white-space: nowrap;
+  box-shadow: var(--panel-shadow);
 }
 
 .brand-mark-wrap {
@@ -719,14 +851,30 @@ select {
   color: var(--ivory-ink);
 }
 
+.mode-nav-sep {
+  width: 1px;
+  height: 18px;
+  background: var(--border-strong);
+  margin: 0 2px;
+  flex-shrink: 0;
+}
+
 .mode-pill-btn svg {
   width: 13px;
   height: 13px;
 }
 
+.mode-pill-btn.ship-btn.active {
+  background: var(--signal-amber);
+  color: var(--btn-primary-text);
+}
+
 /* Mobile Compact Mode Cycle Button (visible < 1024px) */
 .mobile-mode-chip {
   display: inline-flex;
+  max-width: 112px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* ==========================================================================
@@ -759,14 +907,160 @@ select {
   opacity: 0.6;
 }
 
-.flight-mobile-bar {
+/* 3rd-Person Starship Flight Telemetry Strip & Touch Controls */
+.flight-telemetry-strip {
   position: fixed;
+  left: 50%;
   bottom: calc(var(--dock-height) + 12px + env(safe-area-inset-bottom, 0px));
-  right: 10px;
+  transform: translateX(-50%);
   display: flex;
+  align-items: center;
   gap: 6px;
+  padding: 4px 8px;
+  max-width: calc(100vw - 16px);
+  background: var(--surface-panel);
+  border: var(--border-width) solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  box-shadow: var(--panel-shadow);
   pointer-events: auto;
-  z-index: 18;
+  z-index: 22;
+  white-space: nowrap;
+}
+
+.flight-speed-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 8px;
+  height: 28px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-module);
+  border: 1px solid var(--border-subtle);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--signal-cyan);
+}
+
+.flight-strip-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 30px;
+  padding: 0 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface-module);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.flight-strip-btn:hover {
+  border-color: var(--signal-cyan);
+  background: var(--surface-hover);
+}
+
+.flight-strip-btn.active {
+  background: var(--btn-primary-bg);
+  border-color: var(--btn-primary-bg);
+  color: var(--btn-primary-text);
+}
+
+.flight-strip-btn.autopilot-cancel {
+  border-color: var(--signal-orange);
+  color: var(--signal-orange);
+}
+
+.flight-strip-btn.autopilot-cancel:hover {
+  background: var(--signal-orange);
+  color: #fff;
+}
+
+.flight-touch-controls {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  bottom: calc(var(--dock-height) + 60px + env(safe-area-inset-bottom, 0px));
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  pointer-events: none;
+  z-index: 21;
+}
+
+.flight-steer-pad {
+  position: relative;
+  width: 88px;
+  height: 88px;
+  border-radius: 50%;
+  background: var(--surface-panel);
+  border: var(--border-width) solid var(--border-strong);
+  box-shadow: var(--panel-shadow);
+  pointer-events: auto;
+  touch-action: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.flight-steer-crosshair {
+  position: absolute;
+  inset: 14px;
+  border-radius: 50%;
+  border: 1px dashed var(--border-subtle);
+  pointer-events: none;
+}
+
+.flight-steer-nub {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--btn-primary-bg);
+  border: 1.5px solid var(--surface-base);
+  pointer-events: none;
+  transform: translate3d(0, 0, 0);
+}
+
+.flight-thrust-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: auto;
+}
+
+.flight-thrust-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: var(--border-width) solid var(--border-strong);
+  background: var(--surface-panel);
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: var(--panel-shadow);
+  touch-action: none;
+}
+
+.flight-thrust-btn:active {
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-text);
+}
+
+/* Hide touch steering pad on fine-pointer desktop screens */
+@media (hover: hover) and (pointer: fine) and (min-width: 1024px) {
+  .flight-touch-controls {
+    display: none !important;
+  }
 }
 
 .canopy-top-svg {
@@ -1571,6 +1865,51 @@ select {
   color: var(--ivory-muted);
 }
 
+.system-details {
+  border: 1px solid var(--ivory-border);
+  border-radius: var(--radius-sm);
+  background: var(--ivory-surface);
+  overflow: hidden;
+}
+
+.system-details summary {
+  padding: 8px 10px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ivory-ink);
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.system-details summary::-webkit-details-marker {
+  display: none;
+}
+
+.system-details summary::after {
+  content: '+';
+  font-size: 13px;
+  color: var(--ivory-muted);
+}
+
+.system-details[open] summary::after {
+  content: '−';
+}
+
+.system-details-body {
+  padding: 0 10px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-top: 1px solid var(--ivory-border);
+  padding-top: 8px;
+}
+
 .shortcut-grid {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
@@ -1578,6 +1917,22 @@ select {
   font-family: var(--font-mono);
   font-size: 9.5px;
   color: var(--ivory-muted);
+}
+
+.credits-list {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  line-height: 1.5;
+  color: var(--ivory-muted);
+}
+
+.system-camera-row {
+  display: flex;
+  gap: 6px;
+}
+
+.system-camera-row > button {
+  flex: 1;
 }
 
 .keycap {
@@ -1826,9 +2181,14 @@ select {
     transform: translateX(-50%);
     width: auto;
     min-width: 440px;
-    border: 1px solid var(--border-strong);
+    border: var(--border-width) solid var(--border-strong);
     border-radius: var(--radius-pill);
     padding: 4px 8px;
+    box-shadow: var(--panel-shadow);
+  }
+
+  .flight-telemetry-strip {
+    bottom: 84px;
   }
 
   .dock-tab {
@@ -1894,12 +2254,75 @@ select {
   }
 }
 
+/* Tight 390px mobile fit (zero horizontal overflow) */
+@media (max-width: 420px) {
+  .brand-title {
+    font-size: 11px;
+    letter-spacing: 0.05em;
+  }
+  .topbar-pill {
+    padding: 0 7px;
+    gap: 5px;
+  }
+  .top-clock {
+    font-size: 9.5px;
+  }
+  .flight-telemetry-strip {
+    gap: 4px;
+    padding: 3px 6px;
+  }
+  .flight-strip-btn {
+    padding: 0 7px;
+    font-size: 8.5px;
+  }
+  .manual-coords {
+    grid-template-columns: 1fr 1fr;
+  }
+  .manual-coords > button {
+    grid-column: span 2;
+  }
+}
+
 /* Reduced Motion Respect */
 @media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+  }
   .fx-meteor,
   .fx-supernova,
   .cockpit-transition.active {
     animation: none !important;
     display: none !important;
+  }
+}
+
+/* Forced Colors / High Contrast Mode */
+@media (forced-colors: active) {
+  .hud-glass,
+  .hud-panel,
+  .ivory-dossier,
+  .command-dock,
+  .flight-telemetry-strip,
+  .flight-steer-pad,
+  .flight-thrust-btn,
+  .top-btn,
+  .cta-yellow,
+  .cta-secondary,
+  .cta-dark-btn,
+  .filter-pill,
+  .dock-tab,
+  .mode-pill-btn {
+    border: 1px solid CanvasText !important;
+    box-shadow: none !important;
+  }
+  .mode-pill-btn.active,
+  .dock-tab.active,
+  .filter-pill.active,
+  .tier-btn.active,
+  .toggle-pill.on {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
   }
 }

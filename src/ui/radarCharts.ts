@@ -2,7 +2,7 @@ import type { AsteroidRealtimePosition } from '../astronomy/asteroidMath';
 import type { SatelliteLookAngles } from '../astronomy/satelliteMath';
 import type { SolarSystemBodyInfo } from '../astronomy/skyMath';
 
-export type HudTheme = 'dark' | 'light' | 'night';
+export type HudTheme = 'dark' | 'light' | 'night' | 'papercraft';
 
 export interface RadarHit {
   id: string;
@@ -53,6 +53,26 @@ function getRadarPalette(theme: HudTheme): RadarPalette {
       neo: '#9E6800',
       neoPha: '#C94112',
       inkOnLight: '#12141A',
+    };
+  }
+  if (theme === 'papercraft') {
+    return {
+      bg: '#EAE0CE',
+      ring: 'rgba(43, 33, 24, 0.24)',
+      ringStrong: 'rgba(43, 33, 24, 0.68)',
+      crosshair: 'rgba(43, 33, 24, 0.16)',
+      label: '#5E4E3E',
+      cardinalN: '#B84A2D',
+      cardinal: '#2B2118',
+      sweepFill: 'rgba(44, 94, 138, 0.13)',
+      sweepEdge: 'rgba(44, 94, 138, 0.62)',
+      sun: '#C88A2E',
+      moon: '#6B5A48',
+      planet: '#2C5E8A',
+      iss: '#2A7A68',
+      neo: '#9E681E',
+      neoPha: '#B84A2D',
+      inkOnLight: '#2B2118',
     };
   }
   if (theme === 'night') {
@@ -156,7 +176,14 @@ export function renderPolarSkyRadar(
 
   // Subtle concentric radial vignette (no shadowBlur)
   const bgGrad = ctx.createRadialGradient(cx, cy, rOuter * 0.08, cx, cy, rOuter);
-  bgGrad.addColorStop(0, theme === 'light' ? 'rgba(255,255,255,0.28)' : 'rgba(0,180,216,0.06)');
+  bgGrad.addColorStop(
+    0,
+    theme === 'light' || theme === 'papercraft'
+      ? 'rgba(255, 250, 240, 0.34)'
+      : theme === 'night'
+        ? 'rgba(255, 72, 48, 0.08)'
+        : 'rgba(0, 180, 216, 0.06)',
+  );
   bgGrad.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = bgGrad;
   ctx.beginPath();

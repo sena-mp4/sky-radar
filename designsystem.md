@@ -1,79 +1,56 @@
-# Sky Radar — Design System (ARC Raiders Cassette-Futurism × NASA Mission Control)
+# Sky Radar — Design System (ARC Raiders × NASA Mission Control × Papercraft)
 
-> **Diretriz Visual:** Fusão de instrumentação tática fosca (**ARC Raiders cassette-futurism**) com painéis de missão e dossiês de campo arquivísticos (**NASA Mission Control**). Chrome em obsidiana fosca com acentos funcionais em 4 bandas cromáticas, dossiês de inspeção em marfim arquivístico quente, dock inferior **mobile-first** de 5 abas e escalonamento real de efeitos por nível gráfico (`data-quality`).
+> **Diretriz Visual:** Instrumentação tática fosca (**ARC Raiders cassette-futurism**) combinada com dossiês de campo em marfim arquivístico (**NASA Mission Control**) e um tema tátil em papel-cartão (**Papercraft**, inspirado em `xikhar/papercraft`). Chrome limpo ancorado nas bordas, mais de 84% do canvas WebGL livre, dock inferior **mobile-first** de 5 abas e escalonamento real de vidro por `data-quality`.
 
 ---
 
 ## 1. Princípios
 
-1. **Zero Sci-Fi Genérico:** Sem roxo neon, gradientes arco-íris ou reflexos artificiais. Cada cor tem função operacional clara.
-2. **Contraste de Materiais (Obsidian Chrome × Archival Ivory):**
-   - **Instrumentos / Barras / Dock:** Obsidiana fosca (`#0B0D12` / `#131720`) com bordas sólidas de `1px`.
-   - **Dossiês de Campo / Cartões de Alvo:** Papel técnico marfim arquivístico quente (`#F4EFE6` / `#EAE3D5`) com tinta escura de alto contraste para leitura confortável em campo e desktop.
+1. **O Cosmos em Primeiro Plano:** Nenhum spam visual sobre o globo, Sistema Solar ou Via Láctea. Barra superior `<= 48px`, dock inferior compacto e controles de voo posicionados fora do centro da viewport.
+2. **Contraste de Materiais (Obsidian Matte × Archival Ivory):**
+   - **Instrumentos / Barras / Dock:** Obsidiana fosca translúcida (`#0B0D12` / `#131720`) conforme o nível gráfico.
+   - **Dossiês de Campo / Sistema:** Papel técnico marfim arquivístico quente (`#F4EFE6` / `#EAE3D5`) com tinta escura de alto contraste.
 3. **Qualidade Gráfica em Níveis (`data-quality`):**
-   - `:root[data-quality='low']` **desliga completamente `backdrop-filter`** (`backdrop-filter: none`), mantendo painéis opacos rápidos.
-   - `:root[data-quality='medium']` e `:root[data-quality='high']` habilitam vidro fosco controlado nos controles flutuantes sobre o canvas WebGL.
-4. **Geometria Tática:** Cantos retos ou chanfrados a 45° (`clip-path`), bordas estruturais de `1px` sólido, `tabular-nums` em toda telemetria e divisórias ortogonais limpas.
-5. **Centro Desobstruído:** Toda telemetria e navegação ficam ancoradas nas bordas (topo, laterais ou bottom dock/sheets) deixando o centro da viewport livre para o globo 3D, sistema solar ou abóbada celeste.
-6. **Zero `ctx.shadowBlur` e Zero `style=""` inline:** Canvas 2D usa gradientes/círculos concêntricos simples; HUD aplica estilos exclusivamente via classes CSS e variáveis.
+   - `:root[data-quality='low']`: `backdrop-filter: none` (painéis sólidos opacos, custo zero de composição).
+   - `:root[data-quality='medium']`: `backdrop-filter: blur(8px) saturate(1.1)` (vidro fosco equilibrado).
+   - `:root[data-quality='high']`: `backdrop-filter: blur(14px) saturate(1.22)` (vidro translúcido nítido).
+4. **Escala Espacial de 4px:** Espaçamentos e margens múltiplos de `4px` (`--space-1` a `--space-6`).
+5. **Tipografia Funcional:** `Chakra Petch` para navegação e comandos; `JetBrains Mono` com `tabular-nums` para telemetria, relógios e coordenadas.
+6. **Zero `ctx.shadowBlur` e Zero `style=""` inline em HTML:** Canvas 2D usa gradientes radiais simples; strings dinâmicas passam sempre por `textContent`.
+7. **Acessibilidade & Resiliência:** Suporte a `@media (prefers-reduced-motion: reduce)`, `@media (forced-colors: active)`, foco visível, `aria-pressed` / `aria-selected` e zero overflow horizontal a `390px`.
 
 ---
 
-## 2. Paleta de Cores (Tokens CSS)
+## 2. Os 4 Temas (`data-theme`)
 
-### 2.1 Obsidian Matte Chrome (Interface Tática)
-| Token | Valor | Uso |
+| Tema | Valor | Característica Principal |
 | :--- | :--- | :--- |
-| `--bg-void` | `#0B0D12` | Fundo espacial profundo e clear color base |
-| `--surface-base` | `#0E1117` | Barras estruturais e dock inferior |
-| `--surface-panel` | `#131720` | Painéis de comando, módulos táticos e menus |
-| `--surface-module` | `#1A202C` | Células métricas, botões secundários e chips |
-| `--surface-hover` | `#232B3B` | Estado hover/press de controles |
-
-### 2.2 Warm Archival Ivory Field Dossiers (Cartões de Dossiê)
-| Token | Valor | Uso |
-| :--- | :--- | :--- |
-| `--dossier-bg` | `#F4EFE6` | Fundo principal dos dossiês de alvo / fichas técnicas |
-| `--dossier-surface` | `#EAE3D5` | Faixas de seção, tabelas de efemérides e badges internos |
-| `--dossier-border` | `#C8BFA8` | Bordas de `1px` e divisórias arquivísticas |
-| `--dossier-ink` | `#16191F` | Títulos e valores numéricos de alta legibilidade |
-| `--dossier-muted` | `#5B5E65` | Metadados, unidades e notas de catálogo |
-
-### 2.3 Faixa Espectral ARC de 4 Bandas (`.arc-stripe`)
-Aplicada como assinatura de `3px`–`4px` no topo dos painéis de sistema, módulos ativos e cabeçalhos de dossiê:
-
-| Banda | Hex | Proporção | Papel Funcional |
-| :--- | :--- | :--- | :--- |
-| **Cyan** | `#00B4D8` | `25%` | Sensores orbitais, telemetria, retículo interno |
-| **Teal** | `#2EC4B6` | `25%` | Status nominal ao vivo (`AO VIVO`), ISS, bússola |
-| **Safety Yellow** | `#FFC400` | `25%` | **CTAs primários**, modo simulação, destaques de ação |
-| **NASA Orange** | `#E85A24` | `25%` | Cardeal Norte (`N`), PHA / alerta, Target Lock |
-
-### 2.4 Bordas & Textos (Tema Escuro Padrão)
-| Token | Valor | Uso |
-| :--- | :--- | :--- |
-| `--border-subtle` | `#262E3D` | Divisores internos de `1px` |
-| `--border-strong` | `#3D485C` | Molduras externas e estados em foco |
-| `--text-primary` | `#F0ECE1` | Branco osso quente para títulos e valores |
-| `--text-secondary` | `#A5ADBA` | Rótulos técnicos e unidades |
-| `--text-muted` | `#6E7785` | Créditos, legendas e grades secundárias |
+| **ARC Dark** | `dark` (padrão) | Obsidiana fosca (`#0B0D12` / `#131720`), dossiês em marfim (`#F4EFE6`), CTAs em amarelo segurança (`#FFC400`) e faixa espectral ARC de 4 bandas (`#00B4D8`, `#2EC4B6`, `#FFC400`, `#E85A24`). |
+| **Paper Light** | `light` | Estação diurna de alto contraste em papel técnico (`#F4EFE6` / `#EAE3D5`) com tinta obsidiana (`#12141A`) e acentos em laranja NASA (`#C94112`) e ciano escuro (`#007C99`). |
+| **Red Night** | `night` | Visão noturna astronômica em vermelho escuro e âmbar suave para preservar a adaptação ao escuro em campo. |
+| **Papercraft** | `papercraft` | Papel-cartão fosco marfim (`#F3EBDC` / `#E7DCC7`), bordas de recorte em sépia escuro (`#2B2118`, `1.5px`), sombras planas deslocadas, tintas cobalto (`#2C5E8A`), ocre (`#C88A2E`), terracota (`#B84A2D`) e verde sálvia (`#2A7A68`). Ao ativar, o estilo 3D também entra em modo fosco Papercraft (`uPapercraft`). |
 
 ---
 
-## 3. Os 3 Temas (`data-theme`)
+## 3. Paleta do Tema Papercraft
 
-1. **`dark` (Padrão):** Obsidian Matte Chrome (`#0B0D12` / `#131720`) + Warm Archival Ivory nos dossiês de alvo (`#F4EFE6` / `#EAE3D5`) + CTAs em Safety Yellow (`#FFC400`).
-2. **`light` (`:root[data-theme='light']`):** Modo estação diurna/arquivística de alto contraste em tons de papel técnico (`#F4EFE6` / `#EAE3D5`) com tipografia obsidiana (`#16191F`) e acentos em Laranja NASA e Cyan escuro.
-3. **`night` (`:root[data-theme='night']`):** Modo astronomia de campo (preservação de visão noturna), reduzindo drasticamente emissões de azul/verde e convertendo chrome, dossiês e acentos para tons de vermelho escuro e âmbar suave.
+| Token | Valor | Uso |
+| :--- | :--- | :--- |
+| `--ivory-bg` / `--surface-panel` | `#F3EBDC` | Superfície principal de papel-cartão |
+| `--ivory-surface` / `--surface-module` | `#E7DCC7` | Camadas recortadas e faixas internas |
+| `--border-strong` | `#2B2118` | Contornos de corte `1.5px` e tipografia principal |
+| `--signal-cyan` | `#2C5E8A` | Cobalto (planetas, modo ativo, sensores) |
+| `--signal-amber` | `#C88A2E` | Ocre (Sol, ações primárias, destaques) |
+| `--signal-orange` | `#B84A2D` | Terracota (Norte, alertas PHA, aba ativa) |
+| `--signal-green` | `#2A7A68` | Sálvia (ISS, status nominal ao vivo) |
 
 ---
 
-## 4. Tipografia Técnica
+## 4. Navegação & Modos
 
-Carregada via Google Fonts (liberada na CSP para `https://fonts.googleapis.com` e `https://fonts.gstatic.com`) com fallbacks de sistema:
-
-- **Display / Comandos (`--font-display`):** `'Chakra Petch', 'Segoe UI', system-ui, sans-serif` (pesos `500`, `600`, `700`), `uppercase` com letter-spacing entre `0.06em` e `0.12em`.
-- **Telemetria / Coordenadas / Relógios (`--font-mono`):** `'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace` (pesos `400`, `500`, `600`, `700`), com `font-variant-numeric: tabular-nums`.
+- **Desktop (`>= 1024px`):** Barra superior fixa (`<= 46px`) com 4 modos (`TERRA`, `SOLAR`, `GALÁXIA`, `CÉU 360°`) separados do botão dedicado `NAVE 3ªP`, dock flutuante central de 5 abas e trilho lateral esquerdo compacto.
+- **Mobile (`< 1024px`):** Chip compacto cicla os 4 modos no topo; dock inferior de 5 abas (`EXPLORAR`, `CATÁLOGO`, `RADAR`, `TEMPO`, `SISTEMA`) respeita `env(safe-area-inset-bottom)` com alvos de toque confortáveis.
+- **Overlay de Voo em 3ª Pessoa (`NAVE 3ªP`):** Faixa inferior central com leitura de velocidade, alternância `3ª PESSOA` / `CABINE`, botão `CANCELAR ROTA` quando o piloto automático está ativo e `SAIR DA NAVE`. Em telas de toque, exibe pad direcional compacto à esquerda e botões de impulso ▲/▼ à direita.
 
 ---
 
@@ -81,18 +58,18 @@ Carregada via Google Fonts (liberada na CSP para `https://fonts.googleapis.com` 
 
 | Perfil | `data-quality` | `backdrop-filter` | Aparência |
 | :--- | :--- | :--- | :--- |
-| **LOW** | `data-quality="low"` | `none` | Painéis sólidos/opacos (zero custo de composição) |
-| **MEDIUM** | `data-quality="medium"` | `blur(8px) saturate(110%)` | Vidro fosco leve sobre o canvas WebGL |
-| **HIGH** | `data-quality="high"` | `blur(14px) saturate(125%)` | Vidro translúcido nítido com bordas refinadas |
+| **ECO** | `data-quality="low"` | `none` | Painéis sólidos/opacos (custo zero de composição) |
+| **MED** | `data-quality="medium"` | `blur(8px) saturate(1.1)` | Vidro fosco equilibrado |
+| **HIGH** | `data-quality="high"` | `blur(14px) saturate(1.22)` | Vidro translúcido nítido |
+| **Papercraft** | `data-theme="papercraft"` | `none` | Cartão fosco com contorno `1.5px` e sombra plana |
 
 ---
 
-## 6. Arquitetura Mobile-First (5-Tab Thumb Dock)
+## 6. Gaveta Sistema (6 Seções)
 
-No mobile (e como navegação rápida ancorada no rodapé em telas menores), a operação acontece pelo **Thumb Dock de 5 abas** respeitando `env(safe-area-inset-bottom)`:
-
-1. **Explorar (View / Câmera):** alternância entre **Órbita**, **Sistema Solar** e **Superfície**, além de reset de câmera e bússola.
-2. **Camadas (Layers):** constelações, grade equatorial/alt-az, rótulos, asteroides, ISS e objetos de céu profundo.
-3. **Tempo (Timeline):** relógio ao vivo, deslocamento `ΔT`, atalhos de eventos (`Pôr do Sol`, `Noite Astronômica`, `Meia-Noite`, `Nascer do Sol`, `Lua Cheia`), passos `-1D/-1H/+1H/+1D`, slider e botão **AGORA** em Safety Yellow (`#FFC400`).
-4. **Alvo (Dossiê):** ficha de campo em estilo **Warm Archival Ivory** com dados físicos, efemérides de 24h, curva de altitude e comandos de navegação/travamento.
-5. **Sistema (Ajustes):** seletor de **Qualidade Gráfica (`LOW` / `MEDIUM` / `HIGH`)**, seletor de **Tema (`dark` / `light` / `night`)**, cidade/coordenadas do observador, geolocalização local e créditos legais.
+1. **Qualidade Gráfica (`ECO` / `MED` / `HIGH`)** + telemetria GPU ao vivo (`FPS`, `DPR`, `DRAWS`, `TRIS`).
+2. **Tema & Estilo** (`ARC DARK`, `PAPER LIGHT`, `RED NIGHT`, `PAPERCRAFT`) + alternância explícita `Estilo 3D Papercraft`.
+3. **Nave & Câmera** (`3ª Pessoa` / `Cabine`, `Resetar câmera`).
+4. **Camadas** (Constelações, Grade, Rótulos, Asteroides NEOs, Órbitas solares, Marcos da Terra, Cabine de superfície, Efeitos espaciais).
+5. **Observador** (geolocalização 100% local, cidades predefinidas e Lat/Lon manual).
+6. **Seções recolhíveis (`<details>`):** **Atalhos de Teclado** e **Créditos & Licenças**.
