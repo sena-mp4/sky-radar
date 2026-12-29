@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "textures": {
+    "earthDay": "./textures/planets/earth-day.jpg",
+    "earthNight": "./textures/planets/earth-night.jpg",
+    "earthNormal": "./textures/planets/earth-normal.jpg",
+    "earthSpecular": "./textures/planets/earth-specular.jpg",
+    "earthClouds": "./textures/planets/earth-clouds.png",
+    "moon": "./textures/planets/moon.jpg",
+    "sun": "./textures/planets/sun.jpg",
+    "mercury": "./textures/planets/mercury.jpg",
+    "venus": "./textures/planets/venus.jpg",
+    "mars": "./textures/planets/mars.jpg",
+    "jupiter": "./textures/planets/jupiter.jpg",
+    "saturn": "./textures/planets/saturn.jpg",
+    "saturnRing": "./textures/planets/saturn-ring.png",
+    "uranus": "./textures/planets/uranus.jpg",
+    "neptune": "./textures/planets/neptune.jpg",
+    "milkyWayBg": "./textures/planets/milkyway-bg.jpg"
+  }
+}

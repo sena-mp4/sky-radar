@@ -107,6 +107,7 @@ describe('Texture Pack Manifest & On-Disk 512x512 PNG Assets', () => {
       issStation: './models/iss-station.glb',
       deepSpaceProbe: './models/deep-space-probe.glb',
       observatoryDome: './models/observatory-dome.glb',
+      explorerStarship: './models/explorer-starship.glb',
     };
     expect(Object.keys(parsed.models).sort()).toEqual(Object.keys(expectedEntries).sort());
 
