@@ -19,7 +19,16 @@ export interface ProjectedPoint {
 export interface HitTarget {
   id: string;
   name: string;
-  kind: 'star' | 'moon' | 'planet' | 'iss' | 'asteroid' | 'deepsky' | 'constellation';
+  kind:
+    | 'star'
+    | 'moon'
+    | 'planet'
+    | 'iss'
+    | 'asteroid'
+    | 'deepsky'
+    | 'constellation'
+    | 'landmark'
+    | 'galaxy';
   x: number;
   y: number;
   altitude: number;
@@ -29,6 +38,10 @@ export interface HitTarget {
   distanceKm?: number;
   distanceLy?: number;
   category?: string;
+  region?: string;
+  country?: string;
+  elevationM?: number;
+  diveMode?: 'orbit' | 'solar' | 'galaxy' | 'surface';
   description?: string;
   worldPos?: { x: number; y: number; z: number };
   phaseName?: string;

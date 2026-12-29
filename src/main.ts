@@ -5,19 +5,27 @@ import {
 } from './astronomy/asteroidMath';
 import {
   clampFlightPitch,
-  computeApproachCameraState,
   createFlightStateFromOrbit,
   FlightCameraState,
   FlightInputState,
   getFlightBasis,
+  stepAutopilotFlight,
   stepFlightCamera,
 } from './astronomy/flightMath';
 import {
+  computeGalaxyCameraPosition,
+  DEFAULT_GALAXY_CAMERA,
+  GALAXY_LANDMARKS,
+  GalaxyCameraState,
+} from './astronomy/galaxyMath';
+import { EARTH_LANDMARKS } from './astronomy/earthLandmarks';
+import {
   CameraMode,
-  latLonToGlobeVec3,
   normalizeAzimuthDeg,
   normalizeLongitudeDeg,
+  Vec3,
 } from './astronomy/globeMath';
+import { computeSolarSystemOrbits } from './astronomy/solarSystemMath';
 import { findClosestTarget, HitTarget } from './astronomy/projection';
 import {
   computeSatelliteLookAngles,
@@ -81,10 +89,15 @@ interface AppState {
   cameraMode: CameraMode;
   quality: GraphicsTier;
   theme: HudTheme;
+  renderStyle: 'realistic' | 'papercraft';
   compassActive: boolean;
   orbitCamera: OrbitCameraState;
   solarCamera: SolarCameraState;
+  galaxyCamera: GalaxyCameraState;
   flightCamera: FlightCameraState;
+  flightViewMode: 'third-person' | 'cockpit';
+  autopilotTarget: Vec3 | null;
+  autopilotStandoff: number;
   surfaceCamera: SurfaceCameraState;
   sunAltitudeDeg: number;
   showConstellations: boolean;
@@ -92,6 +105,7 @@ interface AppState {
   showLabels: boolean;
   showAsteroids: boolean;
   showSolarOrbits: boolean;
+  showEarthLandmarks: boolean;
   showSpaceFx: boolean;
   showCockpit: boolean;
   selectedId: string | null;
@@ -106,13 +120,35 @@ const MAX_ORBIT_DISTANCE = 68;
 const DEFAULT_SOLAR_DISTANCE = 112;
 const MIN_SOLAR_DISTANCE = 6;
 const MAX_SOLAR_DISTANCE = 240;
+const MIN_GALAXY_DISTANCE = 36;
+const MAX_GALAXY_DISTANCE = 540;
 const DEFAULT_SURFACE_ALT = 26;
 const DEFAULT_SURFACE_FOV = 65;
 const MIN_SURFACE_FOV = 22;
 const MAX_SURFACE_FOV = 95;
+const FULL_HUD_THROTTLE_MS = 1200;
 
 function clamp(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val));
+}
+
+function isFlightModeSupported(mode: CameraMode): boolean {
+  return mode === 'orbit' || mode === 'solar' || mode === 'galaxy';
+}
+
+function cloneGalaxyCamera(cam: GalaxyCameraState): GalaxyCameraState {
+  return {
+    yawDeg: cam.yawDeg,
+    pitchDeg: cam.pitchDeg,
+    distance: cam.distance,
+    target: { x: cam.target.x, y: cam.target.y, z: cam.target.z },
+  };
+}
+
+function getFlightBounds(mode: CameraMode): { minRadius: number; maxRadius: number } {
+  if (mode === 'galaxy') return { minRadius: 0, maxRadius: 520 };
+  if (mode === 'solar') return { minRadius: 0, maxRadius: 420 };
+  return { minRadius: 11.4, maxRadius: 355 };
 }
 
 const initialQuality: GraphicsTier = detectRecommendedQuality();
@@ -123,6 +159,7 @@ const initialFlight = createFlightStateFromOrbit(
   DEFAULT_ORBIT_DISTANCE,
 );
 initialFlight.freeFlight = false;
+initialFlight.viewMode = 'third-person';
 
 const state: AppState = {
   stars: [],
@@ -140,6 +177,7 @@ const state: AppState = {
   cameraMode: 'orbit',
   quality: initialQuality,
   theme: 'dark',
+  renderStyle: 'realistic',
   compassActive: false,
   orbitCamera: {
     latDeg: clamp(DEFAULT_LOCATION.lat, -82, 82),
@@ -152,7 +190,11 @@ const state: AppState = {
     pitchDeg: 24,
     distance: DEFAULT_SOLAR_DISTANCE,
   },
+  galaxyCamera: cloneGalaxyCamera(DEFAULT_GALAXY_CAMERA),
   flightCamera: initialFlight,
+  flightViewMode: 'third-person',
+  autopilotTarget: null,
+  autopilotStandoff: 4,
   surfaceCamera: {
     azimuthDeg: 0,
     altitudeDeg: DEFAULT_SURFACE_ALT,
@@ -164,6 +206,7 @@ const state: AppState = {
   showLabels: true,
   showAsteroids: true,
   showSolarOrbits: true,
+  showEarthLandmarks: true,
   showSpaceFx: true,
   showCockpit: true,
   selectedId: null,
@@ -177,7 +220,13 @@ function applyTheme(theme: HudTheme): void {
   const metaTheme = document.querySelector('meta[name="theme-color"]');
   if (metaTheme) {
     const color =
-      theme === 'light' ? '#EEF1F5' : theme === 'night' ? '#0B0101' : '#0B0D12';
+      theme === 'papercraft'
+        ? '#F3EBDC'
+        : theme === 'light'
+          ? '#EEF1F5'
+          : theme === 'night'
+            ? '#0B0101'
+            : '#0B0D12';
     metaTheme.setAttribute('content', color);
   }
 }
@@ -193,7 +242,42 @@ function applyQuality(tier: GraphicsTier): void {
 function cycleTheme(curr: HudTheme): HudTheme {
   if (curr === 'dark') return 'light';
   if (curr === 'light') return 'night';
+  if (curr === 'night') return 'papercraft';
   return 'dark';
+}
+
+function setThemeAndRenderStyle(theme: HudTheme): void {
+  const prevTheme = state.theme;
+  state.theme = theme;
+  if (theme === 'papercraft') {
+    state.renderStyle = 'papercraft';
+  } else if (prevTheme === 'papercraft') {
+    state.renderStyle = 'realistic';
+  }
+  applyTheme(theme);
+  renderer.requestRender();
+  hud.announce(`Tema ${theme.toUpperCase()}`);
+}
+
+function isAutopilotActive(): boolean {
+  return state.autopilotTarget !== null;
+}
+
+function cancelAutopilot(): void {
+  state.autopilotTarget = null;
+  state.flightCamera.autopilotTarget = null;
+}
+
+function formatFlightSpeedLabel(): string {
+  const v = state.flightCamera.vel;
+  const speed = Math.hypot(v.x, v.y, v.z);
+  if (state.cameraMode === 'galaxy') {
+    return `${(speed * 0.3).toFixed(1)}k al/s`;
+  }
+  if (state.cameraMode === 'solar') {
+    return `${(speed * 1.8).toFixed(1)} Mm/s`;
+  }
+  return `${(speed * 0.42).toFixed(1)} km/s`;
 }
 
 function getEffectiveDate(): Date {
@@ -240,6 +324,7 @@ function focusSolarBody(bodyId: string): void {
 function resetActiveCamera(): void {
   stopFlightLoop();
   exitFlightPointerLock();
+  state.flightCamera.freeFlight = false;
   if (state.cameraMode === 'orbit') {
     state.orbitCamera.latDeg = clamp(state.location.lat, -82, 82);
     state.orbitCamera.lonDeg = normalizeLongitudeDeg(state.location.lon);
@@ -250,11 +335,14 @@ function resetActiveCamera(): void {
       state.orbitCamera.distance,
     );
     state.flightCamera.freeFlight = false;
+    state.flightCamera.viewMode = state.flightViewMode;
   } else if (state.cameraMode === 'solar') {
     state.solarCamera.focusBodyId = 'Sun';
     state.solarCamera.yawDeg = 28;
     state.solarCamera.pitchDeg = 24;
     state.solarCamera.distance = DEFAULT_SOLAR_DISTANCE;
+  } else if (state.cameraMode === 'galaxy') {
+    state.galaxyCamera = cloneGalaxyCamera(DEFAULT_GALAXY_CAMERA);
   } else {
     state.surfaceCamera.azimuthDeg = 0;
     state.surfaceCamera.altitudeDeg = DEFAULT_SURFACE_ALT;
@@ -265,12 +353,10 @@ function resetActiveCamera(): void {
 function setCameraMode(mode: CameraMode): void {
   if (state.cameraMode === mode) return;
   stopFlightLoop();
+  exitFlightPointerLock();
   state.cameraMode = mode;
   state.selectedId = null;
-  if (mode !== 'orbit') {
-    state.flightCamera.freeFlight = false;
-    exitFlightPointerLock();
-  }
+  state.flightCamera.freeFlight = false;
   if (mode !== 'surface' && state.compassActive) {
     stopCompass();
   }
@@ -278,8 +364,99 @@ function setCameraMode(mode: CameraMode): void {
   syncHud();
 }
 
+function diveToMode(mode: CameraMode, bodyId?: string): void {
+  stopFlightLoop();
+  exitFlightPointerLock();
+  state.cameraMode = mode;
+  state.flightCamera.freeFlight = false;
+  state.activeDrawer = 'none';
+  if (mode !== 'surface' && state.compassActive) {
+    stopCompass();
+  }
+  if (mode === 'solar') {
+    const focusId = bodyId && bodyId !== 'sol' ? bodyId : 'Sun';
+    state.solarCamera.focusBodyId = focusId;
+    state.solarCamera.distance =
+      focusId === 'Sun'
+        ? DEFAULT_SOLAR_DISTANCE
+        : focusId === 'Jupiter' || focusId === 'Saturn'
+          ? 22
+          : 12;
+    state.selectedId = `body:${focusId}`;
+  } else if (mode === 'orbit') {
+    state.orbitCamera.latDeg = clamp(state.location.lat, -82, 82);
+    state.orbitCamera.lonDeg = normalizeLongitudeDeg(state.location.lon);
+    state.orbitCamera.distance = DEFAULT_ORBIT_DISTANCE;
+    state.selectedId = null;
+  } else if (mode === 'galaxy') {
+    state.galaxyCamera = cloneGalaxyCamera(DEFAULT_GALAXY_CAMERA);
+    state.selectedId = bodyId ? `galaxy:${bodyId}` : null;
+  } else {
+    state.selectedId = null;
+  }
+  renderer.requestRender();
+  syncHud();
+}
+
+function jumpToLandmark(
+  lat: number,
+  lon: number,
+  name: string,
+  elevation: number,
+  openSurface: boolean,
+): void {
+  stopFlightLoop();
+  exitFlightPointerLock();
+  state.flightCamera.freeFlight = false;
+  state.location = {
+    name: sanitizeLabel(name, 64) || DEFAULT_LOCATION.name,
+    lat: clamp(lat, -90, 90),
+    lon: normalizeLongitudeDeg(lon),
+    elevation: Number.isFinite(elevation) ? elevation : 0,
+  };
+  state.geoStatus = null;
+  state.orbitCamera.latDeg = clamp(state.location.lat, -82, 82);
+  state.orbitCamera.lonDeg = normalizeLongitudeDeg(state.location.lon);
+  state.orbitCamera.distance = 20;
+  state.cameraMode = openSurface ? 'surface' : 'orbit';
+  state.activeDrawer = 'none';
+  if (!openSurface && state.compassActive) stopCompass();
+  renderer.requestRender();
+  syncHud();
+}
+
+function startAutopilotTo(worldPos: Vec3, standoff: number): void {
+  if (!isFlightModeSupported(state.cameraMode)) return;
+  ensureFreeFlightEnabled();
+  const safeStandoff = Math.max(1.5, standoff);
+  state.autopilotTarget = { x: worldPos.x, y: worldPos.y, z: worldPos.z };
+  state.autopilotStandoff = safeStandoff;
+  state.flightCamera.autopilotTarget = { ...state.autopilotTarget };
+  state.flightCamera.autopilotStandoff = safeStandoff;
+  scheduleFlightTick();
+  renderer.requestRender();
+  syncHud();
+}
+
 function approachTarget(target: HitTarget): void {
+  if (state.cameraMode === 'galaxy' && target.worldPos) {
+    const standoff = target.id === 'galaxy:sol' ? 16 : target.id === 'galaxy:sgr-a' ? 32 : 24;
+    startAutopilotTo(target.worldPos, standoff);
+    return;
+  }
   if (state.cameraMode === 'solar') {
+    if (target.worldPos) {
+      const standoff =
+        target.id === 'body:Sun'
+          ? 24
+          : target.id === 'body:Jupiter' || target.id === 'body:Saturn'
+            ? 14
+            : target.kind === 'moon'
+              ? 3.5
+              : 8.5;
+      startAutopilotTo(target.worldPos, standoff);
+      return;
+    }
     const rawId = target.id.startsWith('body:') ? target.id.replace('body:', '') : null;
     if (rawId) {
       focusSolarBody(rawId);
@@ -287,38 +464,98 @@ function approachTarget(target: HitTarget): void {
     }
   }
   if (!target.worldPos || state.cameraMode !== 'orbit') return;
-  const currentPos = state.flightCamera.freeFlight
-    ? state.flightCamera.pos
-    : latLonToGlobeVec3(
-        state.orbitCamera.latDeg,
-        state.orbitCamera.lonDeg,
-        state.orbitCamera.distance,
-      );
 
   const standoff =
-    target.kind === 'asteroid'
-      ? 2.2
-      : target.kind === 'iss'
+    target.kind === 'landmark'
+      ? 14.5
+      : target.kind === 'asteroid'
         ? 2.2
-        : target.kind === 'moon'
-          ? 8.5
-          : target.kind === 'planet'
-            ? target.id === 'body:Jupiter' || target.id === 'body:Saturn'
-              ? 18
-              : 11
-            : target.id === 'body:Sun'
-              ? 32
-              : target.kind === 'deepsky'
-                ? 42
-                : 28;
+        : target.kind === 'iss'
+          ? 2.2
+          : target.kind === 'moon'
+            ? 8.5
+            : target.kind === 'planet'
+              ? target.id === 'body:Jupiter' || target.id === 'body:Saturn'
+                ? 18
+                : 11
+              : target.id === 'body:Sun'
+                ? 32
+                : target.kind === 'deepsky'
+                  ? 42
+                  : 28;
 
-  state.flightCamera = computeApproachCameraState(
-    target.worldPos,
-    currentPos,
-    standoff,
-  );
-  renderer.requestRender();
-  syncHud();
+  startAutopilotTo(target.worldPos, standoff);
+}
+
+let lastFullHudSyncMs = 0;
+
+function resolveSelectedTarget(effectiveDate = getEffectiveDate()): HitTarget | null {
+  let selectedTarget =
+    state.targets.find((t) => t.id === state.selectedId) ?? null;
+
+  // Fallback synthesis when a body is chosen from VISÍVEIS HOJE / CATÁLOGO while off-screen
+  if (!selectedTarget && state.selectedId?.startsWith('body:')) {
+    const rawId = state.selectedId.replace('body:', '');
+    const bodyInfo = getSolarSystemBodies(effectiveDate, state.location).find(
+      (b) => b.id === rawId,
+    );
+    if (bodyInfo) {
+      selectedTarget = {
+        id: state.selectedId,
+        name: bodyInfo.name,
+        kind: bodyInfo.kind,
+        x: -1000,
+        y: -1000,
+        altitude: bodyInfo.altitude,
+        azimuth: bodyInfo.azimuth,
+        magnitude: bodyInfo.magnitude,
+        distanceAu: bodyInfo.distanceAu,
+        distanceKm: bodyInfo.distanceKm,
+        phaseFraction: bodyInfo.phaseFraction,
+        phaseName: bodyInfo.phaseName,
+      };
+    }
+  } else if (!selectedTarget && state.selectedId?.startsWith('galaxy:')) {
+    const lm = GALAXY_LANDMARKS.find((item) => `galaxy:${item.id}` === state.selectedId);
+    if (lm) {
+      selectedTarget = {
+        id: state.selectedId,
+        name: lm.name,
+        kind: 'galaxy',
+        x: -1000,
+        y: -1000,
+        altitude: 0,
+        azimuth: 0,
+        magnitude: 0,
+        distanceLy: lm.distanceLy,
+        category: lm.category,
+        region: lm.region,
+        description: lm.description,
+        diveMode: lm.diveMode,
+        worldPos: { ...lm.position },
+      };
+    }
+  } else if (!selectedTarget && state.selectedId?.startsWith('landmark:')) {
+    const lm = EARTH_LANDMARKS.find((item) => `landmark:${item.id}` === state.selectedId);
+    if (lm) {
+      selectedTarget = {
+        id: state.selectedId,
+        name: lm.name,
+        kind: 'landmark',
+        x: -1000,
+        y: -1000,
+        altitude: 0,
+        azimuth: 0,
+        magnitude: 0,
+        subLatDeg: lm.lat,
+        subLonDeg: lm.lon,
+        country: lm.country,
+        elevationM: lm.elevation,
+        description: lm.description,
+      };
+    }
+  }
+  return selectedTarget;
 }
 
 const renderer = new SkyGlobeRenderer(
@@ -342,6 +579,8 @@ const renderer = new SkyGlobeRenderer(
       showLabels: state.showLabels,
       showAsteroids: state.showAsteroids,
       showSolarOrbits: state.showSolarOrbits,
+      showEarthLandmarks: state.showEarthLandmarks,
+      renderStyle: state.renderStyle,
       showCockpit: state.showCockpit,
       selectedId: state.selectedId,
       cameraMode: state.cameraMode,
@@ -349,6 +588,7 @@ const renderer = new SkyGlobeRenderer(
       timeWarpActive: state.isPlaying,
       orbitCamera: state.orbitCamera,
       solarCamera: state.solarCamera,
+      galaxyCamera: state.galaxyCamera,
       flightCamera: state.flightCamera,
       surfaceCamera: state.surfaceCamera,
       iss: getIssRenderSample(),
@@ -358,7 +598,24 @@ const renderer = new SkyGlobeRenderer(
   (targets, sunAltitudeDeg) => {
     state.targets = targets;
     state.sunAltitudeDeg = sunAltitudeDeg;
-    syncHud();
+    const isFreeFlight =
+      state.flightCamera.freeFlight && isFlightModeSupported(state.cameraMode);
+    hud.updateReticleAndFlightOnly(
+      resolveSelectedTarget(),
+      formatFlightSpeedLabel(),
+      isAutopilotActive(),
+      state.cameraMode === 'solar',
+      isFreeFlight,
+    );
+    const nowMs = performance.now();
+    const continuous =
+      isFreeFlight ||
+      isAutopilotActive() ||
+      state.isPlaying ||
+      activePointers.size > 0;
+    if (!continuous || nowMs - lastFullHudSyncMs >= FULL_HUD_THROTTLE_MS) {
+      syncHud();
+    }
   },
   initialQuality,
 );
@@ -469,7 +726,10 @@ function stopFlightLoop(): void {
   }
   heldFlightKeys.clear();
   holdThrustDir = 0;
+  cancelAutopilot();
   state.flightCamera.vel = { x: 0, y: 0, z: 0 };
+  state.flightCamera.thrustLevel = 0;
+  state.flightCamera.boostActive = false;
 }
 
 const FLIGHT_KEY_CODES = new Set([
@@ -512,9 +772,10 @@ function scheduleFlightTick(): void {
   lastFlightTickMs = performance.now();
   flightRafId = requestAnimationFrame(() => {
     flightRafId = null;
-    if (state.cameraMode !== 'orbit' || !state.flightCamera.freeFlight) {
+    if (!isFlightModeSupported(state.cameraMode) || !state.flightCamera.freeFlight) {
       heldFlightKeys.clear();
       holdThrustDir = 0;
+      cancelAutopilot();
       return;
     }
 
@@ -522,8 +783,46 @@ function scheduleFlightTick(): void {
     const dtSec = clamp((now - lastFlightTickMs) / 1000, 0.001, 0.05);
     lastFlightTickMs = now;
 
+    const bounds = getFlightBounds(state.cameraMode);
     const input = readFlightInput();
-    const res = stepFlightCamera(state.flightCamera, input, dtSec);
+    const hasManualInput =
+      Math.abs(input.forward) > 0.01 ||
+      Math.abs(input.right) > 0.01 ||
+      Math.abs(input.up) > 0.01;
+
+    if (hasManualInput && isAutopilotActive()) {
+      cancelAutopilot();
+      syncHud();
+    }
+
+    if (state.autopilotTarget) {
+      const autoRes = stepAutopilotFlight(
+        state.flightCamera,
+        state.autopilotTarget,
+        state.autopilotStandoff,
+        dtSec,
+        bounds.minRadius,
+        bounds.maxRadius,
+      );
+      state.flightCamera = autoRes.state;
+      renderer.requestRender();
+
+      if (autoRes.arrived) {
+        cancelAutopilot();
+        syncHud();
+      } else {
+        scheduleFlightTick();
+      }
+      return;
+    }
+
+    const res = stepFlightCamera(
+      state.flightCamera,
+      input,
+      dtSec,
+      bounds.minRadius,
+      bounds.maxRadius,
+    );
     state.flightCamera = res.state;
     renderer.requestRender();
 
@@ -543,7 +842,7 @@ function isFlightPointerLocked(): boolean {
 
 function requestFlightPointerLock(): void {
   if (performance.now() < pointerLockCooldownUntil) return;
-  if (state.cameraMode !== 'orbit' || !state.flightCamera.freeFlight) return;
+  if (!isFlightModeSupported(state.cameraMode) || !state.flightCamera.freeFlight) return;
   if (document.pointerLockElement === canvas) return;
   if (typeof canvas.requestPointerLock !== 'function') return;
   try {
@@ -566,17 +865,87 @@ function exitFlightPointerLock(): void {
   }
 }
 
+function createFlightStateForCurrentMode(): FlightCameraState {
+  if (state.cameraMode === 'galaxy') {
+    const pos = computeGalaxyCameraPosition(state.galaxyCamera);
+    const dx = state.galaxyCamera.target.x - pos.x;
+    const dy = state.galaxyCamera.target.y - pos.y;
+    const dz = state.galaxyCamera.target.z - pos.z;
+    const len = Math.hypot(dx, dy, dz) || 1;
+    return {
+      pos,
+      yawRad: Math.atan2(dz, dx),
+      pitchRad: clampFlightPitch(Math.asin(clamp(dy / len, -1, 1))),
+      vel: { x: 0, y: 0, z: 0 },
+      freeFlight: true,
+      speedMultiplier: 1.8,
+      viewMode: state.flightViewMode,
+    };
+  }
+  if (state.cameraMode === 'solar') {
+    const yaw = (state.solarCamera.yawDeg * Math.PI) / 180;
+    const pitch = (clamp(state.solarCamera.pitchDeg, -80, 80) * Math.PI) / 180;
+    const dist = clamp(state.solarCamera.distance, 8, 240);
+    const cosP = Math.cos(pitch);
+    const focusPose =
+      state.solarCamera.focusBodyId !== 'Sun'
+        ? computeSolarSystemOrbits(getEffectiveDate()).find(
+            (p) => p.id === state.solarCamera.focusBodyId,
+          )
+        : undefined;
+    const fx = focusPose?.position.x ?? 0;
+    const fy = focusPose?.position.y ?? 0;
+    const fz = focusPose?.position.z ?? 0;
+    const pos: Vec3 = {
+      x: fx + Math.cos(yaw) * cosP * dist,
+      y: fy + Math.sin(pitch) * dist,
+      z: fz + Math.sin(yaw) * cosP * dist,
+    };
+    const dx = fx - pos.x;
+    const dy = fy - pos.y;
+    const dz = fz - pos.z;
+    const len = Math.hypot(dx, dy, dz) || 1;
+    return {
+      pos,
+      yawRad: Math.atan2(dz / len, dx / len),
+      pitchRad: clampFlightPitch(Math.asin(clamp(dy / len, -1, 1))),
+      vel: { x: 0, y: 0, z: 0 },
+      freeFlight: true,
+      speedMultiplier: 1.35,
+      viewMode: state.flightViewMode,
+    };
+  }
+  const orbitFlight = createFlightStateFromOrbit(
+    state.orbitCamera.latDeg,
+    state.orbitCamera.lonDeg,
+    state.orbitCamera.distance,
+  );
+  orbitFlight.viewMode = state.flightViewMode;
+  return orbitFlight;
+}
+
 function ensureFreeFlightEnabled(): void {
-  if (state.cameraMode !== 'orbit') {
+  if (!isFlightModeSupported(state.cameraMode)) {
     state.cameraMode = 'orbit';
   }
   if (!state.flightCamera.freeFlight) {
-    state.flightCamera = createFlightStateFromOrbit(
-      state.orbitCamera.latDeg,
-      state.orbitCamera.lonDeg,
-      state.orbitCamera.distance,
-    );
+    state.flightCamera = createFlightStateForCurrentMode();
+  } else {
+    state.flightCamera.viewMode = state.flightViewMode;
   }
+}
+
+function toggleFreeFlightMode(): void {
+  if (isFlightModeSupported(state.cameraMode) && state.flightCamera.freeFlight) {
+    stopFlightLoop();
+    state.flightCamera.freeFlight = false;
+    exitFlightPointerLock();
+  } else {
+    ensureFreeFlightEnabled();
+    // Smooth mouse-drag steering works immediately without forcing pointer lock!
+  }
+  renderer.requestRender();
+  syncHud();
 }
 
 const hud = new SkyHud(hudRoot, {
@@ -586,10 +955,53 @@ const hud = new SkyHud(hudRoot, {
     syncHud();
   },
   onSetTheme: (theme) => {
-    state.theme = theme;
-    applyTheme(theme);
-    hud.announce(`Tema ${theme.toUpperCase()}`);
+    setThemeAndRenderStyle(theme);
     syncHud();
+  },
+  onToggleRenderStyle: () => {
+    state.renderStyle =
+      state.renderStyle === 'papercraft' ? 'realistic' : 'papercraft';
+    renderer.requestRender();
+    hud.announce(
+      state.renderStyle === 'papercraft'
+        ? 'Estilo 3D Papercraft ativado.'
+        : 'Estilo 3D Realista ativado.',
+    );
+    syncHud();
+  },
+  onToggleEarthLandmarks: () => {
+    state.showEarthLandmarks = !state.showEarthLandmarks;
+    if (!state.showEarthLandmarks && state.selectedId?.startsWith('landmark:')) {
+      state.selectedId = null;
+    }
+    renderer.requestRender();
+    syncHud();
+  },
+  onToggleFlightViewMode: () => {
+    state.flightViewMode =
+      state.flightViewMode === 'third-person' ? 'cockpit' : 'third-person';
+    state.flightCamera.viewMode = state.flightViewMode;
+    renderer.requestRender();
+    syncHud();
+  },
+  onCancelAutopilot: () => {
+    cancelAutopilot();
+    renderer.requestRender();
+    syncHud();
+  },
+  onDiveToMode: (mode, bodyId) => diveToMode(mode, bodyId),
+  onJumpToLandmark: (lat, lon, name, elevation, openSurface) =>
+    jumpToLandmark(lat, lon, name, elevation, openSurface),
+  onSteerDelta: (dx, dy) => {
+    if (!isFlightModeSupported(state.cameraMode) || !state.flightCamera.freeFlight) {
+      return;
+    }
+    if (isAutopilotActive()) cancelAutopilot();
+    state.flightCamera.yawRad += clamp(dx, -120, 120) * 0.008;
+    state.flightCamera.pitchRad = clampFlightPitch(
+      state.flightCamera.pitchRad - clamp(dy, -120, 120) * 0.008,
+    );
+    renderer.requestRender();
   },
   onToggleConstellations: () => {
     state.showConstellations = !state.showConstellations;
@@ -628,24 +1040,14 @@ const hud = new SkyHud(hudRoot, {
     renderer.requestRender();
     syncHud();
   },
-  onToggleFreeFlight: () => {
-    if (state.cameraMode === 'orbit' && state.flightCamera.freeFlight) {
-      stopFlightLoop();
-      state.flightCamera.freeFlight = false;
-      exitFlightPointerLock();
-    } else {
-      ensureFreeFlightEnabled();
-      requestFlightPointerLock();
-    }
-    renderer.requestRender();
-    syncHud();
-  },
+  onToggleFreeFlight: () => toggleFreeFlightMode(),
   onToggleCompass: () => {
     void toggleCompass();
   },
   onThrustHold: (forwardDir) => {
     holdThrustDir = forwardDir;
-    if (forwardDir !== 0 && state.cameraMode === 'orbit') {
+    if (forwardDir !== 0 && isFlightModeSupported(state.cameraMode)) {
+      if (isAutopilotActive()) cancelAutopilot();
       ensureFreeFlightEnabled();
       scheduleFlightTick();
     }
@@ -665,20 +1067,16 @@ const hud = new SkyHud(hudRoot, {
     if (ast) {
       if (state.cameraMode === 'orbit') {
         if (state.flightCamera.freeFlight) {
-          state.flightCamera = computeApproachCameraState(
-            ast.orbitPos,
-            state.flightCamera.pos,
-            2.4,
-          );
-        } else {
-          state.orbitCamera.latDeg = clamp(ast.subLatDeg, -82, 82);
-          state.orbitCamera.lonDeg = normalizeLongitudeDeg(ast.subLonDeg);
-          state.orbitCamera.distance = clamp(
-            Math.max(state.orbitCamera.distance, ast.visualOrbitRadius + 15),
-            MIN_ORBIT_DISTANCE,
-            MAX_ORBIT_DISTANCE,
-          );
+          startAutopilotTo(ast.orbitPos, 2.4);
+          return;
         }
+        state.orbitCamera.latDeg = clamp(ast.subLatDeg, -82, 82);
+        state.orbitCamera.lonDeg = normalizeLongitudeDeg(ast.subLonDeg);
+        state.orbitCamera.distance = clamp(
+          Math.max(state.orbitCamera.distance, ast.visualOrbitRadius + 15),
+          MIN_ORBIT_DISTANCE,
+          MAX_ORBIT_DISTANCE,
+        );
       } else if (state.cameraMode === 'surface' && ast.altitude >= 0) {
         state.surfaceCamera.altitudeDeg = clamp(ast.altitude, -4, 89);
         state.surfaceCamera.azimuthDeg = normalizeAzimuthDeg(ast.azimuth);
@@ -702,11 +1100,37 @@ const hud = new SkyHud(hudRoot, {
   onSelectCatalogTarget: (id) => {
     state.selectedId = id;
     state.activeDrawer = 'none';
+    if (id.startsWith('galaxy:')) {
+      const lm = GALAXY_LANDMARKS.find((item) => `galaxy:${item.id}` === id);
+      if (lm) {
+        if (state.cameraMode !== 'galaxy') {
+          state.cameraMode = 'galaxy';
+          state.flightCamera.freeFlight = false;
+          exitFlightPointerLock();
+        }
+        if (state.flightCamera.freeFlight) {
+          startAutopilotTo(lm.position, lm.id === 'sol' ? 16 : 26);
+          return;
+        }
+        state.galaxyCamera.target = { ...lm.position };
+        state.galaxyCamera.distance = lm.id === 'sgr-a' ? 165 : lm.id === 'sol' ? 88 : 110;
+        renderer.requestRender();
+        syncHud();
+        return;
+      }
+    }
+    if (id.startsWith('landmark:')) {
+      const lm = EARTH_LANDMARKS.find((item) => `landmark:${item.id}` === id);
+      if (lm) {
+        jumpToLandmark(lm.lat, lm.lon, lm.name, lm.elevation, false);
+        return;
+      }
+    }
     const found = state.targets.find((t) => t.id === id);
     if (found && state.cameraMode === 'surface' && found.altitude >= 0) {
       state.surfaceCamera.azimuthDeg = normalizeAzimuthDeg(found.azimuth);
       state.surfaceCamera.altitudeDeg = clamp(found.altitude, -4, 89);
-    } else if (found && state.cameraMode === 'orbit' && found.worldPos) {
+    } else if (found && isFlightModeSupported(state.cameraMode) && found.worldPos) {
       approachTarget(found);
       return;
     }
@@ -833,6 +1257,7 @@ const hud = new SkyHud(hudRoot, {
 });
 
 function syncHud(): void {
+  lastFullHudSyncMs = performance.now();
   const effectiveDate = getEffectiveDate();
   if (state.asteroidPositions.length !== state.asteroids.items.length) {
     state.asteroidPositions = computeAsteroidRealtimePositions(
@@ -841,32 +1266,7 @@ function syncHud(): void {
       state.location,
     );
   }
-  let selectedTarget =
-    state.targets.find((t) => t.id === state.selectedId) ?? null;
-
-  // Fallback synthesis when a body is chosen from VISÍVEIS HOJE / CATÁLOGO while off-screen
-  if (!selectedTarget && state.selectedId?.startsWith('body:')) {
-    const rawId = state.selectedId.replace('body:', '');
-    const bodyInfo = getSolarSystemBodies(effectiveDate, state.location).find(
-      (b) => b.id === rawId,
-    );
-    if (bodyInfo) {
-      selectedTarget = {
-        id: state.selectedId,
-        name: bodyInfo.name,
-        kind: bodyInfo.kind,
-        x: -1000,
-        y: -1000,
-        altitude: bodyInfo.altitude,
-        azimuth: bodyInfo.azimuth,
-        magnitude: bodyInfo.magnitude,
-        distanceAu: bodyInfo.distanceAu,
-        distanceKm: bodyInfo.distanceKm,
-        phaseFraction: bodyInfo.phaseFraction,
-        phaseName: bodyInfo.phaseName,
-      };
-    }
-  }
+  const selectedTarget = resolveSelectedTarget(effectiveDate);
 
   hud.update({
     date: effectiveDate,
@@ -879,11 +1279,15 @@ function syncHud(): void {
     cameraMode: state.cameraMode,
     quality: state.quality,
     theme: state.theme,
+    renderStyle: state.renderStyle,
     telemetry: renderer.getRenderTelemetry(),
     compassSupported: isDeviceOrientationSupported(),
     compassActive: state.compassActive,
     orbitCamera: state.orbitCamera,
     flightCamera: state.flightCamera,
+    flightViewMode: state.flightViewMode,
+    autopilotActive: isAutopilotActive(),
+    flightSpeedLabel: formatFlightSpeedLabel(),
     surfaceCamera: state.surfaceCamera,
     sunAltitudeDeg: state.sunAltitudeDeg,
     showConstellations: state.showConstellations,
@@ -891,6 +1295,7 @@ function syncHud(): void {
     showLabels: state.showLabels,
     showAsteroids: state.showAsteroids,
     showSolarOrbits: state.showSolarOrbits,
+    showEarthLandmarks: state.showEarthLandmarks,
     showSpaceFx: state.showSpaceFx,
     showCockpit: state.showCockpit,
     selectedTarget,
@@ -963,17 +1368,32 @@ document.addEventListener('pointerlockerror', () => {
 });
 
 document.addEventListener('mousemove', (e) => {
-  if (!isFlightPointerLocked() || state.cameraMode !== 'orbit' || !state.flightCamera.freeFlight) {
+  if (
+    !isFlightPointerLocked() ||
+    !isFlightModeSupported(state.cameraMode) ||
+    !state.flightCamera.freeFlight
+  ) {
     return;
   }
   const dx = clamp(e.movementX, -220, 220);
   const dy = clamp(e.movementY, -220, 220);
   if (dx === 0 && dy === 0) return;
+  if (isAutopilotActive()) cancelAutopilot();
   state.flightCamera.yawRad += dx * 0.0024;
   state.flightCamera.pitchRad = clampFlightPitch(
     state.flightCamera.pitchRad - dy * 0.0024,
   );
   renderer.requestRender();
+});
+
+canvas.addEventListener('dblclick', () => {
+  if (isFlightModeSupported(state.cameraMode) && state.flightCamera.freeFlight) {
+    if (isFlightPointerLocked()) {
+      exitFlightPointerLock();
+    } else {
+      requestFlightPointerLock();
+    }
+  }
 });
 
 canvas.addEventListener('pointerdown', (e) => {
@@ -1008,26 +1428,28 @@ canvas.addEventListener('pointermove', (e) => {
     const dy = summary.center.y - lastCenter.y;
     if (Math.abs(dx) > 3 || Math.abs(dy) > 3) dragMoved = true;
 
-    if (state.cameraMode === 'orbit') {
-      if (state.flightCamera.freeFlight) {
-        state.flightCamera.yawRad -= dx * 0.0032;
-        state.flightCamera.pitchRad = clampFlightPitch(
-          state.flightCamera.pitchRad + dy * 0.0032,
-        );
-      } else {
-        const sens = 0.22 * (state.orbitCamera.distance / DEFAULT_ORBIT_DISTANCE);
-        state.orbitCamera.lonDeg = normalizeLongitudeDeg(
-          state.orbitCamera.lonDeg - dx * sens,
-        );
-        state.orbitCamera.latDeg = clamp(
-          state.orbitCamera.latDeg + dy * sens,
-          -82,
-          82,
-        );
-      }
+    if (isFlightModeSupported(state.cameraMode) && state.flightCamera.freeFlight) {
+      if (isAutopilotActive() && dragMoved) cancelAutopilot();
+      state.flightCamera.yawRad -= dx * 0.0032;
+      state.flightCamera.pitchRad = clampFlightPitch(
+        state.flightCamera.pitchRad + dy * 0.0032,
+      );
+    } else if (state.cameraMode === 'orbit') {
+      const sens = 0.22 * (state.orbitCamera.distance / DEFAULT_ORBIT_DISTANCE);
+      state.orbitCamera.lonDeg = normalizeLongitudeDeg(
+        state.orbitCamera.lonDeg - dx * sens,
+      );
+      state.orbitCamera.latDeg = clamp(
+        state.orbitCamera.latDeg + dy * sens,
+        -82,
+        82,
+      );
     } else if (state.cameraMode === 'solar') {
       state.solarCamera.yawDeg = normalizeAzimuthDeg(state.solarCamera.yawDeg - dx * 0.28);
       state.solarCamera.pitchDeg = clamp(state.solarCamera.pitchDeg + dy * 0.24, -78, 84);
+    } else if (state.cameraMode === 'galaxy') {
+      state.galaxyCamera.yawDeg = normalizeAzimuthDeg(state.galaxyCamera.yawDeg - dx * 0.28);
+      state.galaxyCamera.pitchDeg = clamp(state.galaxyCamera.pitchDeg + dy * 0.24, -78, 82);
     } else {
       if (state.compassActive && dragMoved) stopCompass();
       const sens = 0.14 * (state.surfaceCamera.fovDeg / DEFAULT_SURFACE_FOV);
@@ -1051,11 +1473,17 @@ canvas.addEventListener('pointermove', (e) => {
         MIN_ORBIT_DISTANCE,
         MAX_ORBIT_DISTANCE,
       );
-    } else if (state.cameraMode === 'solar') {
+    } else if (state.cameraMode === 'solar' && !state.flightCamera.freeFlight) {
       state.solarCamera.distance = clamp(
         state.solarCamera.distance / zoomFactor,
         MIN_SOLAR_DISTANCE,
         MAX_SOLAR_DISTANCE,
+      );
+    } else if (state.cameraMode === 'galaxy' && !state.flightCamera.freeFlight) {
+      state.galaxyCamera.distance = clamp(
+        state.galaxyCamera.distance / zoomFactor,
+        MIN_GALAXY_DISTANCE,
+        MAX_GALAXY_DISTANCE,
       );
     } else if (state.cameraMode === 'surface') {
       state.surfaceCamera.fovDeg = clamp(
@@ -1104,45 +1532,52 @@ canvas.addEventListener(
   'wheel',
   (e) => {
     e.preventDefault();
-    if (state.cameraMode === 'orbit') {
-      if (state.flightCamera.freeFlight) {
-        const { forward } = getFlightBasis(
-          state.flightCamera.yawRad,
-          state.flightCamera.pitchRad,
-        );
-        const pos = state.flightCamera.pos;
-        const r = Math.hypot(pos.x, pos.y, pos.z);
-        const step = (e.deltaY < 0 ? 1 : -1) * clamp(r * 0.08, 1.0, 14);
-        let nx = pos.x + forward.x * step;
-        let ny = pos.y + forward.y * step;
-        let nz = pos.z + forward.z * step;
-        const nr = Math.hypot(nx, ny, nz);
-        if (nr < 11.4) {
-          const s = 11.4 / Math.max(1e-4, nr);
-          nx *= s;
-          ny *= s;
-          nz *= s;
-        } else if (nr > 355) {
-          const s = 355 / nr;
-          nx *= s;
-          ny *= s;
-          nz *= s;
-        }
-        state.flightCamera.pos = { x: nx, y: ny, z: nz };
-      } else {
-        const factor = e.deltaY < 0 ? 0.9 : 1.11;
-        state.orbitCamera.distance = clamp(
-          state.orbitCamera.distance * factor,
-          MIN_ORBIT_DISTANCE,
-          MAX_ORBIT_DISTANCE,
-        );
+    if (isFlightModeSupported(state.cameraMode) && state.flightCamera.freeFlight) {
+      if (isAutopilotActive()) cancelAutopilot();
+      const bounds = getFlightBounds(state.cameraMode);
+      const { forward } = getFlightBasis(
+        state.flightCamera.yawRad,
+        state.flightCamera.pitchRad,
+      );
+      const pos = state.flightCamera.pos;
+      const r = Math.hypot(pos.x, pos.y, pos.z);
+      const step = (e.deltaY < 0 ? 1 : -1) * clamp(r * 0.08, 1.0, 18);
+      let nx = pos.x + forward.x * step;
+      let ny = pos.y + forward.y * step;
+      let nz = pos.z + forward.z * step;
+      const nr = Math.hypot(nx, ny, nz);
+      if (bounds.minRadius > 0 && nr < bounds.minRadius) {
+        const s = bounds.minRadius / Math.max(1e-4, nr);
+        nx *= s;
+        ny *= s;
+        nz *= s;
+      } else if (nr > bounds.maxRadius) {
+        const s = bounds.maxRadius / nr;
+        nx *= s;
+        ny *= s;
+        nz *= s;
       }
+      state.flightCamera.pos = { x: nx, y: ny, z: nz };
+    } else if (state.cameraMode === 'orbit') {
+      const factor = e.deltaY < 0 ? 0.9 : 1.11;
+      state.orbitCamera.distance = clamp(
+        state.orbitCamera.distance * factor,
+        MIN_ORBIT_DISTANCE,
+        MAX_ORBIT_DISTANCE,
+      );
     } else if (state.cameraMode === 'solar') {
       const factor = e.deltaY < 0 ? 0.9 : 1.11;
       state.solarCamera.distance = clamp(
         state.solarCamera.distance * factor,
         MIN_SOLAR_DISTANCE,
         MAX_SOLAR_DISTANCE,
+      );
+    } else if (state.cameraMode === 'galaxy') {
+      const factor = e.deltaY < 0 ? 0.9 : 1.11;
+      state.galaxyCamera.distance = clamp(
+        state.galaxyCamera.distance * factor,
+        MIN_GALAXY_DISTANCE,
+        MAX_GALAXY_DISTANCE,
       );
     } else {
       const factor = e.deltaY < 0 ? 0.92 : 1.09;
@@ -1185,8 +1620,8 @@ window.addEventListener('keydown', (e) => {
     return;
   }
 
-  // Flight keys in Orbit mode when no drawer open
-  if (state.cameraMode === 'orbit' && state.activeDrawer === 'none') {
+  // Flight keys across orbit, solar, and galaxy modes when no drawer is open
+  if (isFlightModeSupported(state.cameraMode) && state.activeDrawer === 'none') {
     if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
       heldFlightKeys.add(e.code);
       return;
@@ -1194,8 +1629,8 @@ window.addEventListener('keydown', (e) => {
     if (FLIGHT_KEY_CODES.has(e.code)) {
       e.preventDefault();
       const wasFreeFlight = state.flightCamera.freeFlight;
+      if (isAutopilotActive()) cancelAutopilot();
       ensureFreeFlightEnabled();
-      if (!e.repeat) requestFlightPointerLock();
       heldFlightKeys.add(e.code);
       scheduleFlightTick();
       if (!wasFreeFlight) syncHud();
@@ -1205,7 +1640,11 @@ window.addEventListener('keydown', (e) => {
 
   const key = e.key.toLowerCase();
   if (e.key === 'Escape') {
-    if (state.activeDrawer !== 'none' || state.selectedId !== null) {
+    if (isAutopilotActive()) {
+      cancelAutopilot();
+      renderer.requestRender();
+      syncHud();
+    } else if (state.activeDrawer !== 'none' || state.selectedId !== null) {
       state.activeDrawer = 'none';
       state.selectedId = null;
       renderer.requestRender();
@@ -1216,14 +1655,20 @@ window.addEventListener('keydown', (e) => {
   } else if (e.key === '2') {
     setCameraMode('solar');
   } else if (e.key === '3') {
+    setCameraMode('galaxy');
+  } else if (e.key === '4') {
     setCameraMode('surface');
+  } else if (key === 'b') {
+    toggleFreeFlightMode();
   } else if (key === 'v') {
     const next: CameraMode =
       state.cameraMode === 'orbit'
         ? 'solar'
         : state.cameraMode === 'solar'
-          ? 'surface'
-          : 'orbit';
+          ? 'galaxy'
+          : state.cameraMode === 'galaxy'
+            ? 'surface'
+            : 'orbit';
     setCameraMode(next);
   } else if (e.key === '/') {
     e.preventDefault();
@@ -1237,9 +1682,7 @@ window.addEventListener('keydown', (e) => {
     applyQuality(nextGraphicsTier(state.quality));
     syncHud();
   } else if (key === 't') {
-    state.theme = cycleTheme(state.theme);
-    applyTheme(state.theme);
-    hud.announce(`Tema ${state.theme.toUpperCase()}`);
+    setThemeAndRenderStyle(cycleTheme(state.theme));
     syncHud();
   } else if (key === 'r') {
     resetActiveCamera();
