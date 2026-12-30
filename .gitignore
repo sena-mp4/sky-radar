@@ -1,7 +1,25 @@
+# dependencies
 node_modules/
+
+# build outputs
 dist/
+build/
+
+# environment & credentials
 .env
 .env.*
+!.env.example
 *.local
+*.pem
+*.key
+
+# python & caches
+.venv/
+__pycache__/
+*.py[cod]
+*.log
+*.tsbuildinfo
+
+# OS files
 .DS_Store
 Thumbs.db
