@@ -220,17 +220,17 @@ export function createEarthShaderMaterial(options: EarthShaderOptions): ShaderMa
         if (uPapercraft > 0.5) {
           // Dead-matte cardstock shading: stepped diffuse bands, zero specular, warm grain
           float rawDiff = clamp(geomNdl * 0.5 + 0.5, 0.0, 1.0);
-          float bands = floor(rawDiff * 4.0 + 0.5) / 4.0;
-          float stepped = mix(0.22, 1.08, bands);
+          float bands = floor(rawDiff * 4.5 + 0.5) / 4.5;
+          float stepped = mix(0.32, 1.04, bands);
           float grain = paperGrain(vUv);
-          vec3 cardstock = mix(dayColor, vec3(0.95, 0.91, 0.84), 0.16) + vec3(grain);
-          lit = max(cardstock, vec3(0.0)) * stepped * mix(0.88, 1.0, cloudShadow);
+          vec3 cardstock = mix(dayColor, vec3(0.95, 0.91, 0.84), 0.24) + vec3(grain);
+          lit = max(cardstock, vec3(0.0)) * stepped * mix(0.90, 1.0, cloudShadow);
         } else {
-          // Rich Rayleigh orange-coral-violet twilight terminator
-          float twilightCore = exp(-pow((geomNdl - 0.02) * 6.8, 2.0));
-          float twilightViolet = exp(-pow((geomNdl + 0.11) * 7.2, 2.0));
-          vec3 twilightColor = vec3(0.98, 0.44, 0.24) * twilightCore * 0.52
-            + vec3(0.46, 0.24, 0.68) * twilightViolet * 0.24;
+          // Subtle, physically tight Rayleigh twilight terminator
+          float twilightCore = exp(-pow((geomNdl - 0.01) * 14.5, 2.0));
+          float twilightViolet = exp(-pow((geomNdl + 0.07) * 14.0, 2.0));
+          vec3 twilightColor = vec3(0.98, 0.44, 0.24) * twilightCore * 0.26
+            + vec3(0.46, 0.24, 0.68) * twilightViolet * 0.10;
 
           lit = dayColor * (0.042 + 1.08 * max(ndl, 0.0) * cloudShadow);
           lit += twilightColor * (0.35 + 0.65 * specMask);
@@ -702,8 +702,8 @@ export function createGalaxyStarShaderMaterial(
         vTwinkle = twinkle;
         vColor = aColor;
 
-        float pointSize = aSize * uPixelRatio * (210.0 / dist) * (0.94 + 0.08 * twinkle);
-        gl_PointSize = clamp(pointSize, 1.2, 26.0);
+        float pointSize = aSize * uPixelRatio * (460.0 / dist) * (0.94 + 0.08 * twinkle);
+        gl_PointSize = clamp(pointSize, 1.5, 14.0);
       }
     `,
     fragmentShader: /* glsl */ `
@@ -716,13 +716,13 @@ export function createGalaxyStarShaderMaterial(
       void main() {
         vec4 sprite = texture2D(uSprite, gl_PointCoord);
         float radial = 1.0 - clamp(length(gl_PointCoord - vec2(0.5)) * 2.0, 0.0, 1.0);
-        float core = pow(radial, 4.0);
-        float alpha = max(sprite.a, radial * radial * 0.55) * vTwinkle;
+        float core = pow(radial, 3.2);
+        float alpha = clamp(max(sprite.a * 0.72, radial * radial * 0.68) * vTwinkle, 0.0, 1.0);
         if (alpha < 0.015) discard;
 
-        vec3 spectral = vColor * (0.85 + 0.65 * core);
+        vec3 spectral = vColor * (0.82 + 0.78 * core);
         vec3 paperStar = mix(vColor, vec3(0.98, 0.94, 0.86), 0.35);
-        vec3 col = mix(spectral, paperStar, uPapercraft * 0.65);
+        vec3 col = mix(spectral, paperStar, uPapercraft * 0.55);
 
         gl_FragColor = vec4(col * alpha, alpha);
         #include <tonemapping_fragment>
@@ -785,8 +785,8 @@ export function createGalaxyNebulaShaderMaterial(
         vAlpha = aAlpha * breathe * smoothstep(2.0, 22.0, dist);
         vRot = aPhase * 6.28318 + uTime * 0.03 * sign(aOmega + 0.0001);
 
-        float sizePx = aSize * uPixelRatio * (260.0 / dist) * breathe;
-        gl_PointSize = clamp(sizePx, 4.0, 220.0);
+        float sizePx = aSize * uPixelRatio * (560.0 / dist) * breathe;
+        gl_PointSize = clamp(sizePx, 12.0, 260.0);
       }
     `,
     fragmentShader: /* glsl */ `
@@ -807,11 +807,11 @@ export function createGalaxyNebulaShaderMaterial(
         ) + vec2(0.5);
 
         vec4 texel = texture2D(uSprite, rotUv);
-        float falloff = 1.0 - smoothstep(0.08, 0.5, length(centered));
-        float alpha = texel.a * falloff * vAlpha * mix(1.0, 0.65, uPapercraft);
+        float falloff = 1.0 - smoothstep(0.05, 0.5, length(centered));
+        float alpha = clamp(max(texel.a, falloff * 0.65) * falloff * vAlpha * 1.85 * mix(1.0, 0.72, uPapercraft), 0.0, 1.0);
         if (alpha < 0.005) discard;
 
-        vec3 col = mix(vColor * (0.75 + 0.55 * texel.rgb), mix(vColor, vec3(0.95, 0.90, 0.84), 0.25), uPapercraft);
+        vec3 col = mix(vColor * (0.95 + 0.65 * texel.rgb), mix(vColor, vec3(0.95, 0.90, 0.84), 0.25), uPapercraft);
         gl_FragColor = vec4(col * alpha, alpha);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>

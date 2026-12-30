@@ -132,7 +132,8 @@ describe('Texture Pack Manifest & On-Disk 512x512 PNG Assets', () => {
 
   it('verifies public/sw.js bumps cache version and tracks texture/model manifests', () => {
     const swContent = fs.readFileSync(path.resolve('public/sw.js'), 'utf8');
-    expect(swContent).toContain("CACHE_NAME = 'sky-radar-v4'");
+    expect(swContent).toContain("CACHE_NAME = 'sky-radar-v5'");
+    expect(swContent).toContain("'./textures/planets/manifest.json'");
     expect(swContent).toContain('./textures/manifest.json');
     expect(swContent).toContain('./models/manifest.json');
   });

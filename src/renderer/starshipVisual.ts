@@ -171,7 +171,7 @@ export class StarshipVisualRig {
     }
 
     // Subtle navigation strobes: port red, starboard green, dorsal white
-    const strobeGeo = new SphereGeometry(0.048, 10, 8);
+    const strobeGeo = new SphereGeometry(0.028, 10, 8);
     this.ownedGeometries.push(strobeGeo);
 
     this.portStrobeMat = new MeshBasicMaterial({
@@ -196,15 +196,15 @@ export class StarshipVisualRig {
 
     const portStrobe = new Mesh(strobeGeo, this.portStrobeMat);
     portStrobe.name = 'strobe:port';
-    portStrobe.position.set(-1.38, -0.02, 0.36);
+    portStrobe.position.set(-1.05, 0.0, 0.28);
 
     const starboardStrobe = new Mesh(strobeGeo, this.starboardStrobeMat);
     starboardStrobe.name = 'strobe:starboard';
-    starboardStrobe.position.set(1.38, -0.02, 0.36);
+    starboardStrobe.position.set(1.05, 0.0, 0.28);
 
     const dorsalStrobe = new Mesh(strobeGeo, this.dorsalStrobeMat);
     dorsalStrobe.name = 'strobe:dorsal';
-    dorsalStrobe.position.set(0, 0.42, 0.16);
+    dorsalStrobe.position.set(0, 0.32, 0.08);
 
     this.group.add(portStrobe, starboardStrobe, dorsalStrobe);
 

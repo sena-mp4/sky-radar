@@ -243,15 +243,33 @@ export class LivingGalaxyAssembly {
       map: input.glowTexture,
       color: new Color(0xffdca2),
       transparent: true,
-      opacity: 0.46,
+      opacity: 0.52,
       depthWrite: false,
       blending: AdditiveBlending,
     });
     this.ownedMaterials.push(barSpriteMat);
     this.coreBarSprite = new Sprite(barSpriteMat);
-    this.coreBarSprite.scale.set(this.diskRadius * 0.62, this.diskRadius * 0.24, 1);
+    this.coreBarSprite.scale.set(this.diskRadius * 0.68, this.diskRadius * 0.26, 1);
     this.coreBarSprite.position.set(0, 0.2, 0);
     sgrGroup.add(this.coreBarSprite);
+
+    // Soft glowing spiral disk plane beneath the rotating stars so arms pop on every GPU tier
+    const spiralDiskGeo = new PlaneGeometry(this.diskRadius * 2.15, this.diskRadius * 2.15, 1, 1);
+    const spiralDiskMat = new MeshBasicMaterial({
+      map: input.galaxySpiralTex,
+      color: new Color(0x9bc4ff),
+      transparent: true,
+      opacity: 0.34,
+      depthWrite: false,
+      blending: AdditiveBlending,
+    });
+    this.ownedGeometries.push(spiralDiskGeo);
+    this.ownedMaterials.push(spiralDiskMat);
+    const spiralDiskMesh = new Mesh(spiralDiskGeo, spiralDiskMat);
+    spiralDiskMesh.name = 'galaxy:spiral-disk';
+    spiralDiskMesh.rotation.x = -Math.PI / 2;
+    spiralDiskMesh.position.y = -0.8;
+    sgrGroup.add(spiralDiskMesh);
 
     this.group.add(sgrGroup);
 

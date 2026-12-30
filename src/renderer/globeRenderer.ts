@@ -2291,7 +2291,7 @@ export class SkyGlobeRenderer {
       new LineBasicMaterial({
         vertexColors: true,
         transparent: true,
-        opacity: 0.7,
+        opacity: 0.32,
         depthWrite: false,
       }),
     );
@@ -2583,14 +2583,14 @@ export class SkyGlobeRenderer {
         entry.glow.material = ast.item.hazardous
           ? this.asteroidPhaGlowMat
           : this.asteroidNormalGlowMat;
-        const s = ast.visualScale;
+        const s = ast.visualScale * 0.36;
         entry.mesh.scale.set(1.18 * s, 0.84 * s, 0.96 * s);
         entry.mesh.rotation.set(
           spinPhase + i * 0.9,
           spinPhase * 0.7 + i * 1.4,
           i * 0.5,
         );
-        entry.glow.scale.setScalar(0.85 * s);
+        entry.glow.scale.setScalar(1.3 * s);
         totalSegVertices += Math.max(0, ast.trailOrbitPoints.length - 1) * 2;
       }
 
@@ -3182,7 +3182,7 @@ export class SkyGlobeRenderer {
       this.lastRenderedMode = cameraMode;
     }
 
-    this.glRenderer.setClearColor(isPapercraft ? 0x141923 : 0x07090d, 1);
+    this.glRenderer.setClearColor(isPapercraft ? 0x1e2838 : 0x07090d, 1);
 
     this.syncStars(state.stars);
     this.syncConstellations(state.constellations);
