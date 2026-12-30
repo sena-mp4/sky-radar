@@ -2101,6 +2101,7 @@ select {
     background: var(--surface-panel);
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-pill);
+    pointer-events: auto;
   }
 
   .left-mission-rail {
@@ -2188,7 +2189,8 @@ select {
   }
 
   .flight-telemetry-strip {
-    bottom: 84px;
+    bottom: 64px;
+    pointer-events: auto;
   }
 
   .dock-tab {
