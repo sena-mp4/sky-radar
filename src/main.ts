@@ -1,18 +1,21 @@
 /**
- * Sky Radar — Slice 1 entry point.
- * Wires pure-core universe kinematics, Floating-Origin WebGL engine,
- * NASA asteroids + live ISS feeds, and minimal dark HUD.
+ * Sky Radar — Slice 2 entry point.
+ * Wires pure-core universe kinematics, Floating-Origin WebGL engine with selective
+ * HDR Bloom, 3-track ASCII solar layer, differentially rotating galaxy + volumetric
+ * nebulae layer, NASA asteroids + live ISS feeds, and minimal dark HUD.
  */
 
 import './style.css';
 import { CameraRig, type FlightInput } from './core/cameraRig';
 import { CelestialRegistry, CosmicClock } from './core/celestialRegistry';
-import { loadPreferences } from './core/preferences';
+import { loadPreferences, savePreferences, type VisualPreset } from './core/preferences';
 import { computeScaleWeights } from './core/universeScale';
-import { ScaffoldScene } from './renderer/scaffoldScene';
+import { GalaxyLayer, SolarLayer } from './renderer/layers';
 import { UniverseEngine } from './renderer/universeEngine';
 import { fetchAsteroidsFeed, IssPoller, type IssFeedState } from './services/spaceFeeds';
 import { MinimalHud } from './ui/minimalHud';
+
+const PRESET_ORDER: readonly VisualPreset[] = ['dark-ascii-rpg', 'tactical-radar', 'subtle-glyphs'];
 
 const canvas = document.getElementById('sky-canvas') as HTMLCanvasElement | null;
 const hudRoot = document.getElementById('hud-root');
@@ -53,9 +56,18 @@ function flyToBody(id: string): void {
   if (!target) return;
   const altKm =
     id === 'sgr-a'
-      ? 2.2e11
-      : Math.max(target.def.radiusKm * target.def.defaultAltitudeFactor, 12);
+      ? 6.5e9
+      : id === 'orion-nebula' || target.def.kind === 'nebula'
+        ? target.def.radiusKm * 0.52
+        : Math.max(target.def.radiusKm * target.def.defaultAltitudeFactor, 12);
   cameraRig.flyTo(id, target.worldPos, altKm, target.def.radiusKm, 1.5);
+}
+
+let solarLayerRef: SolarLayer | null = null;
+
+function applyVisualPreferences(): void {
+  solarLayerRef?.setVisualPreferences(prefs.visualPreset, prefs.asciiIntensity);
+  savePreferences(prefs);
 }
 
 const hud = new MinimalHud(hudRoot, {
@@ -66,6 +78,15 @@ const hud = new MinimalHud(hudRoot, {
   onToggleCameraMode: () => cameraRig.toggleMode(),
   onResetCamera: () => flyToBody('earth'),
   onToggleHud: () => hud.setHidden(!hud.isHidden()),
+  onCyclePreset: () => {
+    const idx = PRESET_ORDER.indexOf(prefs.visualPreset);
+    prefs.visualPreset = PRESET_ORDER[(idx + 1) % PRESET_ORDER.length];
+    applyVisualPreferences();
+  },
+  onAsciiIntensityChange: (value) => {
+    prefs.asciiIntensity = Math.max(0, Math.min(1, value));
+    applyVisualPreferences();
+  },
 });
 
 if (!UniverseEngine.isWebGLAvailable()) {
@@ -74,10 +95,15 @@ if (!UniverseEngine.isWebGLAvailable()) {
 }
 
 const maxDpr = prefs.quality === 'ultra' ? 2.0 : prefs.quality === 'high' ? 1.5 : 1.25;
-const engine = new UniverseEngine(canvas, maxDpr);
-const scene = new ScaffoldScene(registry);
-scene.setLayers(prefs.layers);
-engine.addLayer(scene);
+const engine = new UniverseEngine(canvas, maxDpr, {
+  quality: prefs.quality,
+  bloomStrength: prefs.bloomStrength,
+});
+const galaxyLayer = new GalaxyLayer(registry, prefs.quality, prefs.layers);
+const solarLayer = new SolarLayer(registry, prefs.visualPreset, prefs.asciiIntensity, prefs.layers);
+solarLayerRef = solarLayer;
+engine.addLayer(galaxyLayer);
+engine.addLayer(solarLayer);
 
 // Load NASA NEOs catalog & start polite ISS polling
 void fetchAsteroidsFeed().then((feed) => {
@@ -223,6 +249,8 @@ function tick(nowMs: number): void {
       paused: clock.isPaused(),
       issStatus: issState.status,
       neoCount,
+      visualPreset: prefs.visualPreset,
+      asciiIntensity: prefs.asciiIntensity,
     });
   }
 

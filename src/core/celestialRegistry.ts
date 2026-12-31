@@ -18,7 +18,14 @@ import {
   scaleVec3,
 } from './universeScale';
 
-export type CelestialKind = 'galactic-center' | 'star' | 'planet' | 'moon' | 'spacecraft' | 'asteroid';
+export type CelestialKind =
+  | 'galactic-center'
+  | 'nebula'
+  | 'star'
+  | 'planet'
+  | 'moon'
+  | 'spacecraft'
+  | 'asteroid';
 
 export interface CelestialBodyDef {
   id: string;
@@ -69,18 +76,124 @@ const MS_PER_DAY = 86_400_000;
  * Galactic Center (Sagittarius A*) direction in equatorial J2000 mapped to our Y-up frame:
  * RA = 17h 45m 40s (266.4168°), Dec = -29° 00' 28" (-29.0078°).
  */
-const SGR_A_RA_RAD = 266.4168 * DEG2RAD;
-const SGR_A_DEC_RAD = -29.0078 * DEG2RAD;
-const SGR_A_DIR: Vec3D = normalizeVec3({
-  x: Math.cos(SGR_A_DEC_RAD) * Math.cos(SGR_A_RA_RAD),
-  y: Math.sin(SGR_A_DEC_RAD),
-  z: -Math.cos(SGR_A_DEC_RAD) * Math.sin(SGR_A_RA_RAD),
-});
+function raDecToUnitVec(raDeg: number, decDeg: number): Vec3D {
+  const ra = raDeg * DEG2RAD;
+  const dec = decDeg * DEG2RAD;
+  return normalizeVec3({
+    x: Math.cos(dec) * Math.cos(ra),
+    y: Math.sin(dec),
+    z: -Math.cos(dec) * Math.sin(ra),
+  });
+}
+
+const SGR_A_DIR: Vec3D = raDecToUnitVec(266.4168, -29.0078);
 
 export const GALACTIC_CENTER_WORLD_POS: Vec3D = scaleVec3(
   SGR_A_DIR,
   galacticLyToWorldKm(GALAXY_SUN_DISTANCE_LY),
 );
+
+export interface NebulaDef {
+  id: string;
+  name: string;
+  raDeg: number;
+  decDeg: number;
+  distanceLy: number;
+  radiusKm: number;
+  coreColor: string;
+  outerColor: string;
+  accentColor: string;
+  description: string;
+  worldPos: Vec3D;
+}
+
+export const NEBULA_DEFS: readonly NebulaDef[] = [
+  {
+    id: 'orion-nebula',
+    name: 'Orion Nebula',
+    raDeg: 83.8221,
+    decDeg: -5.3911,
+    distanceLy: 1_344,
+    radiusKm: 3.4e9,
+    coreColor: '#ff96b8',
+    outerColor: '#4c5fa8',
+    accentColor: '#9be0ff',
+    description: 'Diffuse emission nursery (M42) lit by the Trapezium cluster.',
+    worldPos: scaleVec3(raDecToUnitVec(83.8221, -5.3911), galacticLyToWorldKm(1_344)),
+  },
+  {
+    id: 'carina-nebula',
+    name: 'Carina Nebula',
+    raDeg: 161.265,
+    decDeg: -59.867,
+    distanceLy: 8_500,
+    radiusKm: 5.2e9,
+    coreColor: '#ffaa75',
+    outerColor: '#3f5f8f',
+    accentColor: '#ffd9b0',
+    description: 'Expansive star-forming complex (NGC 3372) carved by Eta Carinae.',
+    worldPos: scaleVec3(raDecToUnitVec(161.265, -59.867), galacticLyToWorldKm(8_500)),
+  },
+  {
+    id: 'eagle-nebula',
+    name: 'Eagle Nebula',
+    raDeg: 274.700,
+    decDeg: -13.790,
+    distanceLy: 5_700,
+    radiusKm: 4.1e9,
+    coreColor: '#f2c179',
+    outerColor: '#356c78',
+    accentColor: '#9adfd6',
+    description: 'Young open cluster and towering gas pillars (M16) in Serpens.',
+    worldPos: scaleVec3(raDecToUnitVec(274.700, -13.790), galacticLyToWorldKm(5_700)),
+  },
+  {
+    id: 'crab-nebula',
+    name: 'Crab Nebula',
+    raDeg: 83.6331,
+    decDeg: 22.0145,
+    distanceLy: 6_500,
+    radiusKm: 3.1e9,
+    coreColor: '#8ad8ff',
+    outerColor: '#b35c44',
+    accentColor: '#d9f4ff',
+    description: 'Supernova remnant (M1) energized by a rapidly spinning pulsar.',
+    worldPos: scaleVec3(raDecToUnitVec(83.6331, 22.0145), galacticLyToWorldKm(6_500)),
+  },
+  {
+    id: 'lagoon-nebula',
+    name: 'Lagoon Nebula',
+    raDeg: 270.9219,
+    decDeg: -24.3802,
+    distanceLy: 4_100,
+    radiusKm: 4.0e9,
+    coreColor: '#ff7fa0',
+    outerColor: '#5a3f7a',
+    accentColor: '#ffd1dc',
+    description: 'Giant interstellar H II cloud (M8) spanning the Sagittarius arm.',
+    worldPos: scaleVec3(raDecToUnitVec(270.9219, -24.3802), galacticLyToWorldKm(4_100)),
+  },
+];
+
+export interface GalileanMoonOrbit {
+  id: string;
+  semiMajorKm: number;
+  periodDays: number;
+  inclinationDeg: number;
+  phaseOffsetRad: number;
+}
+
+export const GALILEAN_MOON_ORBITS: readonly GalileanMoonOrbit[] = [
+  { id: 'io', semiMajorKm: 421_700, periodDays: 1.769138, inclinationDeg: 0.05, phaseOffsetRad: 0.4 },
+  { id: 'europa', semiMajorKm: 671_034, periodDays: 3.551181, inclinationDeg: 0.47, phaseOffsetRad: 2.1 },
+  { id: 'ganymede', semiMajorKm: 1_070_412, periodDays: 7.154553, inclinationDeg: 0.2, phaseOffsetRad: 4.0 },
+  { id: 'callisto', semiMajorKm: 1_882_709, periodDays: 16.689018, inclinationDeg: 0.19, phaseOffsetRad: 5.3 },
+];
+
+const GALILEAN_ORBIT_MAP = new Map<string, GalileanMoonOrbit>(
+  GALILEAN_MOON_ORBITS.map((m) => [m.id, m]),
+);
+const NEBULA_DEF_MAP = new Map<string, NebulaDef>(NEBULA_DEFS.map((n) => [n.id, n]));
 
 const STATIC_BODIES: readonly CelestialBodyDef[] = [
   {
@@ -195,6 +308,58 @@ const STATIC_BODIES: readonly CelestialBodyDef[] = [
     textureKey: 'jupiter',
   },
   {
+    id: 'io',
+    name: 'Io',
+    kind: 'moon',
+    parentId: 'jupiter',
+    radiusKm: 1_821.6,
+    color: '#e8cf6f',
+    orbitColor: '#665b36',
+    axialTiltDeg: 0.05,
+    rotationPeriodHours: 42.46,
+    defaultAltitudeFactor: 4.0,
+    description: 'Volcanically active innermost Galilean moon of Jupiter.',
+  },
+  {
+    id: 'europa',
+    name: 'Europa',
+    kind: 'moon',
+    parentId: 'jupiter',
+    radiusKm: 1_560.8,
+    color: '#d8d5cc',
+    orbitColor: '#58616e',
+    axialTiltDeg: 0.1,
+    rotationPeriodHours: 85.23,
+    defaultAltitudeFactor: 4.0,
+    description: 'Fractured icy Galilean moon harboring a subsurface ocean.',
+  },
+  {
+    id: 'ganymede',
+    name: 'Ganymede',
+    kind: 'moon',
+    parentId: 'jupiter',
+    radiusKm: 2_634.1,
+    color: '#b5aa98',
+    orbitColor: '#56524c',
+    axialTiltDeg: 0.33,
+    rotationPeriodHours: 171.71,
+    defaultAltitudeFactor: 3.8,
+    description: 'Largest moon in the Solar System, generating its own magnetosphere.',
+  },
+  {
+    id: 'callisto',
+    name: 'Callisto',
+    kind: 'moon',
+    parentId: 'jupiter',
+    radiusKm: 2_410.3,
+    color: '#8a8072',
+    orbitColor: '#4a4640',
+    axialTiltDeg: 0.2,
+    rotationPeriodHours: 400.54,
+    defaultAltitudeFactor: 3.8,
+    description: 'Ancient cratered outermost Galilean moon of Jupiter.',
+  },
+  {
     id: 'saturn',
     name: 'Saturn',
     kind: 'planet',
@@ -249,6 +414,19 @@ const STATIC_BODIES: readonly CelestialBodyDef[] = [
     defaultAltitudeFactor: 120,
     description: 'International Space Station in low Earth orbit (~420 km).',
   },
+  ...NEBULA_DEFS.map((n): CelestialBodyDef => ({
+    id: n.id,
+    name: n.name,
+    kind: 'nebula',
+    parentId: 'sgr-a',
+    radiusKm: n.radiusKm,
+    color: n.coreColor,
+    orbitColor: n.outerColor,
+    axialTiltDeg: 0,
+    rotationPeriodHours: 0,
+    defaultAltitudeFactor: 0.55,
+    description: n.description,
+  })),
 ];
 
 const PLANET_ENGINE_MAP: Record<string, Body> = {
@@ -377,22 +555,43 @@ export class CelestialRegistry {
     return this.getAllBodies().filter((b) => b.def.kind === 'asteroid');
   }
 
+  public getNebulae(): CelestialBodyState[] {
+    return this.getAllBodies().filter((b) => b.def.kind === 'nebula');
+  }
+
   /** Computes fresh Float64 world coordinates for all bodies at the given simulation Date. */
   public update(date: Date, issTelemetry?: IssTelemetry | null): void {
     const earthVec = astroVecToWorldKm(HelioVector(Body.Earth, date));
+    const jupiterVec = astroVecToWorldKm(HelioVector(Body.Jupiter, date));
+    const daysSinceEpoch = date.getTime() / MS_PER_DAY;
 
     for (const def of STATIC_BODIES) {
       let worldPos: Vec3D = { x: 0, y: 0, z: 0 };
       let orbitRadiusKm = 0;
 
+      const nebDef = NEBULA_DEF_MAP.get(def.id);
+      const galOrbit = GALILEAN_ORBIT_MAP.get(def.id);
+
       if (def.id === 'sgr-a') {
         worldPos = { ...GALACTIC_CENTER_WORLD_POS };
+      } else if (nebDef) {
+        worldPos = { ...nebDef.worldPos };
       } else if (def.id === 'sun') {
         worldPos = { x: 0, y: 0, z: 0 };
       } else if (def.id === 'moon') {
         const geo = astroVecToWorldKm(GeoVector(Body.Moon, date, true));
         worldPos = addVec3(earthVec, geo);
         orbitRadiusKm = Math.hypot(geo.x, geo.y, geo.z);
+      } else if (galOrbit) {
+        const angle = galOrbit.phaseOffsetRad + (daysSinceEpoch / galOrbit.periodDays) * Math.PI * 2;
+        const incl = galOrbit.inclinationDeg * DEG2RAD;
+        const r = galOrbit.semiMajorKm;
+        worldPos = addVec3(jupiterVec, {
+          x: Math.cos(angle) * r,
+          y: Math.sin(angle) * Math.sin(incl) * r,
+          z: Math.sin(angle) * Math.cos(incl) * r,
+        });
+        orbitRadiusKm = r;
       } else if (def.id === 'iss') {
         const altKm = issTelemetry?.altitudeKm ?? 420;
         const r = EARTH_RADIUS_KM + altKm;
@@ -429,7 +628,6 @@ export class CelestialRegistry {
       if (val.def.kind === 'asteroid') this.states.delete(key);
     }
 
-    const daysSinceEpoch = date.getTime() / MS_PER_DAY;
     for (const neo of this.asteroids) {
       const id = `neo-${neo.id}`;
       const seed = hashString(neo.id);

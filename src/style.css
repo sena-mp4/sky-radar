@@ -154,6 +154,38 @@ body {
   margin: 0 2px;
 }
 
+.hud-btn-preset {
+  color: var(--text-primary);
+  border-color: var(--hud-border);
+}
+
+.hud-slider-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 4px;
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.hud-slider-tag {
+  letter-spacing: 0.05em;
+}
+
+.hud-slider {
+  width: 64px;
+  height: 4px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.hud-slider-val {
+  min-width: 28px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+
 .hud-micro-hint {
   position: fixed;
   bottom: max(14px, env(safe-area-inset-bottom));

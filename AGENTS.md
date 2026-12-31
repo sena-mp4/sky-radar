@@ -13,7 +13,7 @@ Static, continuous-scale 3D space observatory built for GitHub Pages with Three.
 ## Module Boundaries
 - `src/core/`: pure simulation, Floating Origin math, 4-scale director, camera rig, celestial registry, cosmic clock, and preferences (zero Three.js or DOM imports).
 - `src/astronomy/`: reusable pure math and `astronomy-engine` ephemeris helpers (no DOM, network, or Three.js).
-- `src/renderer/`: sole layer allowed to import Three.js; pin camera at `(0, 0, 0)` with Floating Origin offsets and call `.dispose()` on all GPU resources at teardown.
+- `src/renderer/`: sole layer importing Three.js (`ascii/`, `layers/`, `postFx.ts`, `universeEngine.ts`); pin camera at `(0, 0, 0)` with Floating Origin offsets and `.dispose()` all GPU resources.
 - `src/services/`: external read-only data feeds (`spaceFeeds.ts`: asteroids JSON + polite ISS poller) with offline fallbacks.
 - `src/ui/`: minimal dark translucent HUD (`minimalHud.ts`); build DOM via `createElement` + `textContent`, never `innerHTML` with external data.
 - `src/config/`: shared constants and physical metadata.

@@ -1,14 +1,14 @@
 {
-  "name": "Sky Radar — Planetário 3D & Telemetria",
+  "name": "Sky Radar — 3D Space Observatory",
   "short_name": "Sky Radar",
-  "description": "Planetário e observatório 3D mobile-first com globo interativo, sistema solar, rastreamento ao vivo da ISS e asteroides próximos da Terra.",
+  "description": "Continuous-scale 3D-plus-ASCII space observatory spanning Earth, the Solar System, volumetric nebulae, and the Milky Way.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#0B0D12",
-  "theme_color": "#0B0D12",
-  "lang": "pt-BR",
+  "background_color": "#030508",
+  "theme_color": "#030508",
+  "lang": "en",
   "icons": [
     {
       "src": "./icons/icon.svg",

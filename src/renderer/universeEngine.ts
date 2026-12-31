@@ -6,8 +6,10 @@
 
 import * as THREE from 'three';
 import type { CameraPose } from '../core/cameraRig';
+import type { QualityProfile } from '../core/preferences';
 import type { ScaleWeights, Vec3D } from '../core/universeScale';
 import { worldToCameraRelative } from '../core/universeScale';
+import { PostFxPipeline } from './postFx';
 
 export interface PickableEntry {
   id: string;
@@ -60,12 +62,17 @@ export class UniverseEngine {
   private readonly vecUp = new THREE.Vector3();
   private readonly vecBack = new THREE.Vector3();
 
+  private readonly postFx: PostFxPipeline;
   private layers: UniverseSceneLayer[] = [];
   private disposed = false;
   private width = 1;
   private height = 1;
 
-  constructor(canvas: HTMLCanvasElement, maxDpr = 2.0) {
+  constructor(
+    canvas: HTMLCanvasElement,
+    maxDpr = 2.0,
+    options?: { quality?: QualityProfile; bloomStrength?: number },
+  ) {
     this.canvas = canvas;
     this.renderer = new THREE.WebGLRenderer({
       canvas,
@@ -85,6 +92,14 @@ export class UniverseEngine {
 
     this.camera = new THREE.PerspectiveCamera(CAMERA_FOV_DEG, 1, CAMERA_NEAR, CAMERA_FAR);
     this.camera.position.set(0, 0, 0);
+
+    this.postFx = new PostFxPipeline(
+      this.renderer,
+      this.scene,
+      this.camera,
+      options?.quality ?? 'high',
+      options?.bloomStrength ?? 0.65,
+    );
 
     this.handleResize();
     if (typeof ResizeObserver !== 'undefined') {
@@ -128,7 +143,7 @@ export class UniverseEngine {
       layer.update(ctx);
     }
 
-    this.renderer.render(this.scene, this.camera);
+    this.postFx.render(this.scene, this.camera, ctx.dtSec);
   }
 
   /**
@@ -206,6 +221,18 @@ export class UniverseEngine {
     this.handleResize();
   }
 
+  public setBloomStrength(strength: number): void {
+    if (this.disposed) return;
+    this.postFx.setBloomStrength(strength);
+  }
+
+  public setQuality(quality: QualityProfile): void {
+    if (this.disposed) return;
+    const maxDpr = quality === 'ultra' ? 2.0 : quality === 'high' ? 1.5 : 1.25;
+    this.setMaxDpr(maxDpr);
+    this.postFx.setQuality(quality);
+  }
+
   public dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
@@ -217,6 +244,7 @@ export class UniverseEngine {
       layer.dispose();
     }
     this.layers = [];
+    this.postFx.dispose();
     this.renderer.dispose();
   }
 
@@ -231,5 +259,6 @@ export class UniverseEngine {
     this.camera.aspect = nextW / nextH;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(nextW, nextH, false);
+    this.postFx.setSize(nextW, nextH);
   };
 }

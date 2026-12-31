@@ -4,6 +4,7 @@
  */
 
 import type { CameraControlMode } from '../core/cameraRig';
+import type { VisualPreset } from '../core/preferences';
 import type { ScalePlane } from '../core/universeScale';
 import { formatDistance } from '../core/universeScale';
 
@@ -18,6 +19,8 @@ export interface HudSnapshot {
   paused: boolean;
   issStatus: string;
   neoCount: number;
+  visualPreset: VisualPreset;
+  asciiIntensity: number;
 }
 
 export interface HudCallbacks {
@@ -28,16 +31,25 @@ export interface HudCallbacks {
   onToggleCameraMode: () => void;
   onResetCamera: () => void;
   onToggleHud: () => void;
+  onCyclePreset: () => void;
+  onAsciiIntensityChange: (value: number) => void;
 }
 
 const QUICK_TARGETS: ReadonlyArray<{ id: string; label: string }> = [
-  { id: 'sgr-a', label: 'Galaxy' },
+  { id: 'sgr-a', label: 'Sgr A*' },
+  { id: 'orion-nebula', label: 'Orion' },
   { id: 'sun', label: 'Sun' },
   { id: 'earth', label: 'Earth' },
-  { id: 'moon', label: 'Moon' },
   { id: 'mars', label: 'Mars' },
+  { id: 'jupiter', label: 'Jupiter' },
   { id: 'saturn', label: 'Saturn' },
 ];
+
+const PRESET_LABELS: Record<VisualPreset, string> = {
+  'dark-ascii-rpg': 'ASCII RPG',
+  'tactical-radar': 'Tactical',
+  'subtle-glyphs': 'Subtle',
+};
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -67,6 +79,9 @@ export class MinimalHud {
   private readonly pauseBtn: HTMLButtonElement;
   private readonly targetButtons = new Map<string, HTMLButtonElement>();
   private readonly modeBtn: HTMLButtonElement;
+  private readonly presetBtn: HTMLButtonElement;
+  private readonly asciiSlider: HTMLInputElement;
+  private readonly asciiValueLabel: HTMLElement;
   private readonly statusChip: HTMLElement;
   private readonly hiddenHint: HTMLButtonElement;
 
@@ -124,6 +139,30 @@ export class MinimalHud {
     this.modeBtn.title = 'Toggle Orbit / Free Flight (L)';
     this.modeBtn.addEventListener('click', () => callbacks.onToggleCameraMode());
 
+    const sep2 = el('span', 'hud-sep');
+
+    this.presetBtn = el('button', 'hud-btn hud-btn-preset', 'ASCII RPG');
+    this.presetBtn.title = 'Cycle visual preset';
+    this.presetBtn.addEventListener('click', () => callbacks.onCyclePreset());
+
+    const asciiWrap = el('label', 'hud-slider-wrap');
+    const asciiTag = el('span', 'hud-slider-tag', 'ASCII');
+    this.asciiSlider = document.createElement('input');
+    this.asciiSlider.type = 'range';
+    this.asciiSlider.min = '0';
+    this.asciiSlider.max = '100';
+    this.asciiSlider.step = '1';
+    this.asciiSlider.value = '72';
+    this.asciiSlider.className = 'hud-slider';
+    this.asciiSlider.ariaLabel = 'ASCII intensity';
+    this.asciiSlider.addEventListener('input', () => {
+      const pct = Number(this.asciiSlider.value);
+      this.asciiValueLabel.textContent = `${pct}%`;
+      callbacks.onAsciiIntensityChange(pct / 100);
+    });
+    this.asciiValueLabel = el('span', 'hud-slider-val', '72%');
+    asciiWrap.append(asciiTag, this.asciiSlider, this.asciiValueLabel);
+
     const resetBtn = el('button', 'hud-btn', 'Reset (R)');
     resetBtn.title = 'Reset camera to Earth (R)';
     resetBtn.addEventListener('click', () => callbacks.onResetCamera());
@@ -132,7 +171,7 @@ export class MinimalHud {
     hideBtn.title = 'Hide HUD (H)';
     hideBtn.addEventListener('click', () => callbacks.onToggleHud());
 
-    bottomDock.append(this.modeBtn, resetBtn, hideBtn);
+    bottomDock.append(this.modeBtn, sep2, this.presetBtn, asciiWrap, resetBtn, hideBtn);
 
     // Subtle bottom-left micro-status & control hint
     const bottomLeft = el('div', 'hud-micro-hint');
@@ -169,6 +208,12 @@ export class MinimalHud {
     }
 
     this.statusChip.textContent = `ISS ${snapshot.issStatus} · NEO ${snapshot.neoCount}`;
+    this.presetBtn.textContent = PRESET_LABELS[snapshot.visualPreset];
+    const pct = Math.round(snapshot.asciiIntensity * 100);
+    if (document.activeElement !== this.asciiSlider) {
+      this.asciiSlider.value = String(pct);
+    }
+    this.asciiValueLabel.textContent = `${pct}%`;
   }
 
   public setHidden(hidden: boolean): void {
