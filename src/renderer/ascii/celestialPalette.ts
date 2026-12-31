@@ -101,10 +101,50 @@ export const CELESTIAL_PALETTES: Readonly<Record<string, CelestialPalette>> = {
     highlightTint: '#bdd6f7',
     atmosphereColor: '#567bc2',
   },
+  vesta: {
+    shadowTint: '#262320',
+    midTint: '#8a8278',
+    highlightTint: '#dad2c6',
+  },
   ceres: {
     shadowTint: '#20242c',
     midTint: '#788290',
     highlightTint: '#cfd8e3',
+  },
+  sedna: {
+    shadowTint: '#361915',
+    midTint: '#a64d3b',
+    highlightTint: '#e8b3a0',
+  },
+  mimas: {
+    shadowTint: '#242933',
+    midTint: '#87919e',
+    highlightTint: '#dfe7f0',
+  },
+  rhea: {
+    shadowTint: '#222730',
+    midTint: '#8894a3',
+    highlightTint: '#e0e9f2',
+  },
+  iapetus: {
+    shadowTint: '#1f1c1a',
+    midTint: '#7c746c',
+    highlightTint: '#dfd8d0',
+  },
+  miranda: {
+    shadowTint: '#1f2833',
+    midTint: '#8094a8',
+    highlightTint: '#dce8f2',
+  },
+  titania: {
+    shadowTint: '#222933',
+    midTint: '#82909e',
+    highlightTint: '#dde6f0',
+  },
+  oberon: {
+    shadowTint: '#242024',
+    midTint: '#787075',
+    highlightTint: '#cfc8cc',
   },
   pluto: {
     shadowTint: '#2b2420',
@@ -174,6 +214,18 @@ export const CELESTIAL_PALETTES: Readonly<Record<string, CelestialPalette>> = {
     highlightTint: '#e6c4b0',
     atmosphereColor: '#b56e52',
   },
+  'trappist-1b': {
+    shadowTint: '#381910',
+    midTint: '#b85a35',
+    highlightTint: '#f2b88a',
+    atmosphereColor: '#c9683f',
+  },
+  'trappist-1d': {
+    shadowTint: '#2b241d',
+    midTint: '#91806d',
+    highlightTint: '#dfd2c0',
+    atmosphereColor: '#a38f78',
+  },
   'trappist-1e': {
     shadowTint: '#122a3a',
     midTint: '#4888ab',
@@ -181,6 +233,32 @@ export const CELESTIAL_PALETTES: Readonly<Record<string, CelestialPalette>> = {
     oceanMidTint: '#3f7fa6',
     oceanHighlightTint: '#bce3f5',
     atmosphereColor: '#569ec2',
+  },
+  'trappist-1f': {
+    shadowTint: '#1b2c3b',
+    midTint: '#739eb8',
+    highlightTint: '#e3f2fa',
+    atmosphereColor: '#7eb2cf',
+  },
+  'kepler-22b': {
+    shadowTint: '#0f283d',
+    midTint: '#3f8bbd',
+    highlightTint: '#bfe8fa',
+    oceanMidTint: '#357eb3',
+    oceanHighlightTint: '#b3e3f7',
+    atmosphereColor: '#4ea1d4',
+  },
+  'wasp-12b': {
+    shadowTint: '#2b0f0a',
+    midTint: '#bd4520',
+    highlightTint: '#ffb36b',
+    atmosphereColor: '#d95526',
+  },
+  poltergeist: {
+    shadowTint: '#142433',
+    midTint: '#598cb0',
+    highlightTint: '#d6ecfa',
+    atmosphereColor: '#6ea8cc',
   },
   'kepler-186f': {
     shadowTint: '#361a19',
@@ -261,9 +339,44 @@ export const NOCTURNAL_NEBULA_PALETTES: Readonly<Record<string, NebulaPalette>> 
     accentColor: '#b5dce8',
   },
   'lagoon-nebula': {
-    coreColor: '#b06d83',
-    outerColor: '#372a4f',
-    accentColor: '#cfb0bd',
+    coreColor: '#d97898',
+    outerColor: '#3f2c5c',
+    accentColor: '#e8c4d1',
+  },
+  'helix-nebula': {
+    coreColor: '#6dd8e8',
+    outerColor: '#b34e3e',
+    accentColor: '#e3f6ff',
+  },
+  'ring-nebula': {
+    coreColor: '#6de8c0',
+    outerColor: '#bf5640',
+    accentColor: '#c9f2ff',
+  },
+  'rosette-nebula': {
+    coreColor: '#e86884',
+    outerColor: '#4f2848',
+    accentColor: '#9be0ff',
+  },
+  pleiades: {
+    coreColor: '#a8d8ff',
+    outerColor: '#2e528c',
+    accentColor: '#ebf6ff',
+  },
+  'omega-centauri': {
+    coreColor: '#ffe8b3',
+    outerColor: '#52688c',
+    accentColor: '#fff5d6',
+  },
+  'hercules-m13': {
+    coreColor: '#ffe0a8',
+    outerColor: '#48608c',
+    accentColor: '#d9ebff',
+  },
+  'andromeda-m31': {
+    coreColor: '#ffdfa8',
+    outerColor: '#42609e',
+    accentColor: '#c4e0ff',
   },
 };
 

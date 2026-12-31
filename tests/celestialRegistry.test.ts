@@ -78,16 +78,23 @@ describe('CelestialRegistry & CosmicClock', () => {
     expect(clock.getTimeMs()).toBe(pausedAt);
   });
 
-  it('registers all 8 planets, 5 dwarfs, 11 moons, 6 iconic stars, 8 exoplanets, 5 nebulae beyond 100x Pluto', () => {
+  it('registers full-galaxy 75+ catalog (8 planets, 7 dwarfs, 17 moons, 15+ stars/exotics, 14 exoplanets, 12 deep-sky) beyond 100x Pluto', () => {
     const registry = new CelestialRegistry();
     registry.update(new Date('2026-12-30T12:00:00Z'));
 
+    expect(registry.getMajorBodies().length).toBeGreaterThanOrEqual(75);
     expect(registry.getByKind('planet')).toHaveLength(8);
-    expect(registry.getByKind('dwarf')).toHaveLength(5);
-    expect(registry.getByKind('moon').length).toBeGreaterThanOrEqual(10);
-    expect(registry.getByKind('star').length).toBeGreaterThanOrEqual(7); // Sun + 6 iconic
-    expect(registry.getByKind('exoplanet')).toHaveLength(8);
-    expect(registry.getNebulae()).toHaveLength(5);
+    expect(registry.getByKind('dwarf')).toHaveLength(7);
+    expect(registry.getByKind('moon')).toHaveLength(17);
+    expect(registry.getByKind('star').length).toBeGreaterThanOrEqual(16); // Sun + 15 iconic/exotics
+    expect(registry.getByKind('exoplanet')).toHaveLength(14);
+    expect(registry.getNebulae()).toHaveLength(12);
+
+    expect(registry.getBody('cygnus-x1')?.def.blackHoleKind).toBe('stellar');
+    expect(registry.getBody('crab-pulsar')?.def.isPulsar).toBe(true);
+    expect(registry.getBody('andromeda-m31')?.def.deepSkyKind).toBe('galaxy');
+    expect(registry.getBody('vesta')).toBeDefined();
+    expect(registry.getBody('sedna')).toBeDefined();
 
     const pluto = registry.getBody('pluto')!;
     const plutoOrbit = Math.max(pluto.distanceFromSunKm, 39.48 * KM_PER_AU);
@@ -101,5 +108,24 @@ describe('CelestialRegistry & CosmicClock', () => {
       expect(exo.distanceFromSunKm).toBeGreaterThan(plutoOrbit * 100);
       expect(exo.def.archetype).toBeDefined();
     }
+
+    // Verify NASA NEOs receive sane navigable visual radii well above CAMERA_NEAR
+    registry.setAsteroids([
+      {
+        id: '3400310',
+        name: '(2008 BX2)',
+        closeApproachDate: '2027-01-01',
+        missDistanceKm: 16_596_667,
+        missDistanceLunar: 43.16,
+        velocityKmh: 45_686,
+        diameterMinM: 51,
+        diameterMaxM: 113,
+        hazardous: false,
+      },
+    ]);
+    registry.update(new Date('2026-12-30T12:00:00Z'));
+    const bx2 = registry.getBody('neo-3400310')!;
+    expect(bx2.def.radiusKm).toBeGreaterThanOrEqual(12);
+    expect(bx2.meta?.diameterMaxM).toBe(113);
   });
 });

@@ -149,7 +149,7 @@ export function worldKmToGalacticLy(worldKm: number): number {
 
 /** Maximum world-km radius of the navigable observable universe around Galactic Center. */
 export const OBSERVABLE_UNIVERSE_RADIUS_KM =
-  GALAXY_LOG_SCALE_KM * Math.log10(1 + OBSERVABLE_UNIVERSE_RADIUS_LY / 1_500) + GALAXY_BASE_KM * 0.4;
+  galacticLyToWorldKm(OBSERVABLE_UNIVERSE_RADIUS_LY);
 
 /**
  * Computes smooth [0..1] blend weights across the 4 continuous scale planes:

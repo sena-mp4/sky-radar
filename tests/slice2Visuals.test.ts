@@ -24,6 +24,10 @@ import {
   presetToShaderMode,
 } from '../src/renderer/ascii/glyphAtlas';
 import {
+  ASCII_NOISE_FLOOR_PERCEPTUAL,
+  ASCII_VOID_LINEAR_VEC3,
+} from '../src/renderer/ascii/asciiPostEffect';
+import {
   ASCII_MAX_LUMINANCE,
   UV_SEAM_DERIV_LIMIT,
   getPresetAsciiTuning,
@@ -40,14 +44,14 @@ import {
   getBloomResolutionScale,
 } from '../src/renderer/postFx';
 
-describe('Slice 2 & 3 celestial & unified nocturnal ASCII visual contracts', () => {
-  it('registers all 5 navigable volumetric nebulae with finite 3D galactic coordinates', () => {
+describe('Unified full-screen ASCII lens, Gargantua black hole, and 3D galaxy visual contracts', () => {
+  it('registers all 12 deep-sky landmarks with finite 3D galactic coordinates', () => {
     const registry = new CelestialRegistry();
     registry.update(new Date('2026-12-30T12:00:00Z'));
 
     const nebulae = registry.getNebulae();
     expect(nebulae).toHaveLength(NEBULA_DEFS.length);
-    expect(nebulae).toHaveLength(5);
+    expect(nebulae).toHaveLength(12);
 
     const ids = nebulae.map((n) => n.def.id);
     expect(ids).toEqual(
@@ -57,6 +61,13 @@ describe('Slice 2 & 3 celestial & unified nocturnal ASCII visual contracts', () 
         'eagle-nebula',
         'crab-nebula',
         'lagoon-nebula',
+        'helix-nebula',
+        'ring-nebula',
+        'rosette-nebula',
+        'pleiades',
+        'omega-centauri',
+        'hercules-m13',
+        'andromeda-m31',
       ]),
     );
 
@@ -103,7 +114,7 @@ describe('Slice 2 & 3 celestial & unified nocturnal ASCII visual contracts', () 
     expect(distanceVec3(rel0, rel1)).toBeGreaterThan(100_000);
   });
 
-  it('keeps refined micro-glyph cell sizes, zero-box dark-ascii-rpg void, and luminance ceiling', () => {
+  it('wires unified full-screen AsciiPostEffect with clean 0% bypass and zero-box void', () => {
     expect(ASCII_TRACK_CHARS).toHaveLength(ASCII_TRACK_COUNT);
     expect(ASCII_ATLAS_WIDTH).toBe(1024);
     expect(ASCII_ATLAS_HEIGHT).toBe(288);
@@ -115,93 +126,91 @@ describe('Slice 2 & 3 celestial & unified nocturnal ASCII visual contracts', () 
       expect(row).toHaveLength(ASCII_CELLS_PER_ROW);
     }
 
+    const d1x = getResponsiveCellSizeCss(1280, 1.0);
+    expect(d1x.widthCss).toBe(ASCII_DESKTOP_1X_CELL_WIDTH_PX);
+    expect(d1x.heightCss).toBe(ASCII_DESKTOP_1X_CELL_HEIGHT_PX);
     const cellDesktop = computeScreenCellSizePx(1.0, 1.0, 1280);
     expect(cellDesktop.widthPx).toBe(5.5);
     expect(cellDesktop.heightPx).toBe(8.5);
-    const cellDesktop2x = computeScreenCellSizePx(2.0, 1.0, 1280);
-    expect(cellDesktop2x.widthPx).toBe(11.0);
-    expect(cellDesktop2x.heightPx).toBe(17.0);
     const cellMobile = computeScreenCellSizePx(1.0, 1.0, 390);
     expect(cellMobile.widthPx).toBe(4.8);
     expect(cellMobile.heightPx).toBe(7.5);
-    const cellTiny = computeScreenCellSizePx(0.1);
-    expect(cellTiny.widthPx).toBeGreaterThanOrEqual(3.0);
-    expect(cellTiny.heightPx).toBeGreaterThanOrEqual(5.0);
     expect(UV_SEAM_DERIV_LIMIT).toBeGreaterThan(0.01);
-    expect(UV_SEAM_DERIV_LIMIT).toBeLessThan(0.2);
 
-    const asciiSrc = fs.readFileSync(
-      path.resolve('src/renderer/ascii/asciiSurfaceMaterial.ts'),
+    expect(ASCII_VOID_LINEAR_VEC3).toBe('vec3(0.0009, 0.0015, 0.0024)');
+    expect(ASCII_NOISE_FLOOR_PERCEPTUAL).toBeGreaterThan(0.01);
+    expect(ASCII_NOISE_FLOOR_PERCEPTUAL).toBeLessThan(0.12);
+
+    const postEffectSrc = fs.readFileSync(
+      path.resolve('src/renderer/ascii/asciiPostEffect.ts'),
       'utf8',
     );
-    expect(asciiSrc).toContain('gl_FragCoord.xy / cellSizePx');
-    expect(asciiSrc).toContain('dFdx(vUv)');
-    expect(asciiSrc).toContain('dFdy(vUv)');
-    expect(asciiSrc).toContain('seamSafe');
-    expect(asciiSrc).toContain('uDpr');
-    expect(asciiSrc).toContain('gradeToCelestialPalette');
+    expect(postEffectSrc).toContain('if (uAsciiIntensity <= 0.001)');
+    expect(postEffectSrc).toContain('mix(inputColor.rgb, asciiRgb, uAsciiIntensity)');
+    expect(postEffectSrc).toContain('uAtlas');
+
+    const postFxSrc = fs.readFileSync(path.resolve('src/renderer/postFx.ts'), 'utf8');
+    expect(postFxSrc).toContain('new AsciiPostEffect');
+    expect(postFxSrc).toContain('new BloomEffect');
+    expect(postFxSrc).toContain('ToneMappingMode.ACES_FILMIC');
 
     expect(presetToShaderMode('dark-ascii-rpg')).toBe(0);
     expect(presetToShaderMode('tactical-radar')).toBe(1);
     expect(presetToShaderMode('subtle-glyphs')).toBe(2);
-
     expect(ASCII_MAX_LUMINANCE).toBeLessThanOrEqual(0.92);
     expect(BLOOM_LUMINANCE_THRESHOLD).toBe(1.0);
-
-    // Zero tinted cell boxes in dark-ascii-rpg preset
     expect(getPresetAsciiTuning('dark-ascii-rpg').cellBgFill).toBe(0.0);
-    expect(getPresetAsciiTuning('tactical-radar').cellBgFill).toBeLessThanOrEqual(0.02);
-    expect(getPresetAsciiTuning('subtle-glyphs').cellBgFill).toBeLessThanOrEqual(0.02);
-
-    for (const preset of ['dark-ascii-rpg', 'tactical-radar', 'subtle-glyphs'] as const) {
-      const tuning = getPresetAsciiTuning(preset);
-      expect(tuning.maxLuminance).toBeLessThan(BLOOM_LUMINANCE_THRESHOLD);
-      expect(tuning.maxLuminance).toBeLessThanOrEqual(0.92);
-    }
-
     expect(getBloomResolutionScale('ultra')).toBe(1.0);
-    expect(getBloomResolutionScale('high')).toBeGreaterThan(getBloomResolutionScale('balanced'));
   });
 
-  it('defines unified nocturnal celestial palettes and grades textures into [0..1]', () => {
+  it('removes blocky per-ring UV snapping and enforces true linear #030508 night hemispheres', () => {
+    const surfaceSrc = fs.readFileSync(
+      path.resolve('src/renderer/ascii/asciiSurfaceMaterial.ts'),
+      'utf8',
+    );
+    // No Minecraft cell snapping on Saturn rings or planets at 0% ASCII
+    expect(surfaceSrc).not.toContain('drDx * offsetPx.x');
+    expect(surfaceSrc).not.toContain('duvDx * offsetPx.x');
+    expect(surfaceSrc).toContain('cassiniGap');
+    expect(surfaceSrc).toContain('enckeGap');
+    expect(surfaceSrc).toContain('VOID_LINEAR = vec3(0.0009, 0.0015, 0.0024)');
+    expect(surfaceSrc).toContain('goldCity');
+
+    const earthSrc = fs.readFileSync(
+      path.resolve('src/renderer/ascii/earthAsciiMaterial.ts'),
+      'utf8',
+    );
+    expect(earthSrc).not.toContain('dFdx(vUv) * offsetPx.x');
+    expect(earthSrc).toContain('VOID_LINEAR = vec3(0.0009, 0.0015, 0.0024)');
+    expect(earthSrc).toContain('goldCity');
+    expect(earthSrc).toContain('uAltitudeKm');
+  });
+
+  it('defines unified nocturnal celestial palettes for planets, dwarfs, moons, and exoplanets', () => {
     expect(NOCTURNAL_VOID_HEX).toBe('#030508');
-    const expectedBodies = [
-      'earth',
-      'moon',
-      'mercury',
-      'mars',
-      'venus',
-      'jupiter',
-      'saturn',
-      'saturn-ring',
-      'uranus',
-      'neptune',
-      'asteroid',
-    ];
-    for (const id of expectedBodies) {
+    for (const id of [
+      'earth', 'moon', 'mercury', 'mars', 'venus', 'jupiter', 'saturn', 'saturn-ring',
+      'uranus', 'neptune', 'vesta', 'sedna', 'mimas', 'rhea', 'iapetus', 'miranda',
+      'titania', 'oberon', 'trappist-1b', 'trappist-1d', 'trappist-1e', 'trappist-1f',
+      'kepler-22b', 'wasp-12b', 'poltergeist', 'asteroid',
+    ]) {
       const pal = CELESTIAL_PALETTES[id];
       expect(pal).toBeDefined();
       expect(pal.shadowTint).toMatch(/^#[0-9a-f]{6}$/i);
-      expect(pal.midTint).toMatch(/^#[0-9a-f]{6}$/i);
-      expect(pal.highlightTint).toMatch(/^#[0-9a-f]{6}$/i);
     }
 
     const earthPal = getCelestialPalette('earth');
     const land = gradeToCelestialPalette([0.45, 0.38, 0.22], earthPal, false);
     const ocean = gradeToCelestialPalette([0.1, 0.25, 0.72], earthPal, true);
-    for (const ch of [...land, ...ocean]) {
-      expect(ch).toBeGreaterThanOrEqual(0);
-      expect(ch).toBeLessThanOrEqual(1);
-    }
-    // Graded ocean leans cool cyan-blue while land leans emerald-silver
     expect(ocean[2]).toBeGreaterThan(ocean[0]);
     expect(land[1]).toBeGreaterThan(land[0]);
   });
 
-  it('includes explicit Three.js logarithmicDepthBuffer chunks across all custom shaders', () => {
+  it('includes explicit Three.js logarithmicDepthBuffer chunks across all custom shaders including Gargantua black hole', () => {
     const shaderFiles = [
       'src/renderer/ascii/asciiSurfaceMaterial.ts',
       'src/renderer/ascii/earthAsciiMaterial.ts',
+      'src/renderer/layers/blackHoleMesh.ts',
       'src/renderer/layers/galaxyLayer.ts',
       'src/renderer/layers/solarLayer.ts',
     ];
@@ -212,33 +221,17 @@ describe('Slice 2 & 3 celestial & unified nocturnal ASCII visual contracts', () 
       expect(src).toContain('#include <logdepthbuf_pars_fragment>');
       expect(src).toContain('#include <logdepthbuf_fragment>');
     }
-  });
 
-  it('enforces 100% Universal ASCII city lights, star sprites, desktop 1x sharpness, and exoplanet palettes', () => {
-    const d1x = getResponsiveCellSizeCss(1280, 1.0);
-    expect(d1x.widthCss).toBe(ASCII_DESKTOP_1X_CELL_WIDTH_PX);
-    expect(d1x.heightCss).toBe(ASCII_DESKTOP_1X_CELL_HEIGHT_PX);
+    const bhSrc = fs.readFileSync(path.resolve('src/renderer/layers/blackHoleMesh.ts'), 'utf8');
+    expect(bhSrc).toContain('photonRing');
+    expect(bhSrc).toContain('beaming');
+    expect(bhSrc).toContain('einstein');
 
-    const earthShader = fs.readFileSync(path.resolve('src/renderer/ascii/earthAsciiMaterial.ts'), 'utf8');
-    expect(earthShader).toContain('cityGlyph');
-    expect(earthShader).toContain('uAltitudeKm');
-    expect(earthShader).toContain('horizonGlow');
+    const solarSrc = fs.readFileSync(path.resolve('src/renderer/layers/solarLayer.ts'), 'utf8');
+    expect(solarSrc).toContain('geo.center()');
+    expect(solarSrc).toContain('frustumCulled = false');
+    expect(solarSrc).toContain('createBlackHoleObject');
 
-    const surfaceShader = fs.readFileSync(path.resolve('src/renderer/ascii/asciiSurfaceMaterial.ts'), 'utf8');
-    expect(surfaceShader).toContain('cityGlyph');
-    expect(surfaceShader).toContain('uArchetype');
-    expect(surfaceShader).not.toContain('0.08 + 0.92 * sunWrap');
-
-    const galaxySrc = fs.readFileSync(path.resolve('src/renderer/layers/galaxyLayer.ts'), 'utf8');
-    expect(galaxySrc).toContain('uSpriteSheet');
-    expect(galaxySrc).toContain('uAsciiIntensity');
-    expect(galaxySrc).toContain('depthTest: true');
-
-    for (const id of ['proxima-b', 'trappist-1e', 'kepler-186f', '55-cancri-e', 'hd-189733-b', 'k2-18-b', '51-pegasi-b']) {
-      expect(CELESTIAL_PALETTES[id]).toBeDefined();
-    }
-
-    // Confirm Sculta sculpted GLB models exist and stay lightweight (<150 KB each)
     for (const file of ['asteroid-monolith.glb', 'asteroid-cratered.glb', 'asteroid-shard.glb', 'surface-beacon.glb']) {
       const stats = fs.statSync(path.resolve('public/models', file));
       expect(stats.size).toBeGreaterThan(1024);

@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { CameraRig } from '../src/core/cameraRig';
-import { distanceVec3 } from '../src/core/universeScale';
+import {
+  CelestialRegistry,
+  GALACTIC_CENTER_WORLD_POS,
+} from '../src/core/celestialRegistry';
+import {
+  OBSERVABLE_UNIVERSE_RADIUS_KM,
+  OBSERVABLE_UNIVERSE_RADIUS_LY,
+  distanceVec3,
+  galacticLyToWorldKm,
+  worldKmToGalacticLy,
+} from '../src/core/universeScale';
 
 const EARTH_POS = { x: 1.496e8, y: 0, z: 0 };
 const EARTH_R = 6_371;
@@ -124,5 +134,38 @@ describe('CameraRig', () => {
     expect(Number.isFinite(dist)).toBe(true);
     expect(dist).toBeLessThanOrEqual(boundaryRadius);
     expect(pose.nearBoundary).toBe(true);
+  });
+
+  it('never triggers false GALACTIC RIM badge at Earth, ISS, Saturn, or Pluto', () => {
+    const registry = new CelestialRegistry();
+    registry.update(new Date('2026-12-31T00:00:00Z'));
+
+    const rig = new CameraRig({
+      focusId: 'earth',
+      focusRadiusKm: EARTH_R,
+      boundaryCenter: GALACTIC_CENTER_WORLD_POS,
+      boundaryRadiusKm: OBSERVABLE_UNIVERSE_RADIUS_KM,
+    });
+
+    for (const id of ['earth', 'iss', 'saturn', 'pluto'] as const) {
+      const st = registry.getBody(id)!;
+      rig.snapToFocus(id, st.worldPos, Math.max(st.def.radiusKm * 3, 400), st.def.radiusKm);
+      const pose = rig.step(0.05, st.worldPos, st.def.radiusKm);
+      expect(pose.nearBoundary).toBe(false);
+      const distFromCenterKm = distanceVec3(pose.position, GALACTIC_CENTER_WORLD_POS);
+      const distLy = worldKmToGalacticLy(distFromCenterKm);
+      expect(distLy).toBeGreaterThan(25_000);
+      expect(distLy).toBeLessThan(30_000);
+    }
+
+    // Approach >= 88% of OBSERVABLE_UNIVERSE_RADIUS_LY from Galactic Center
+    const farDistKm = galacticLyToWorldKm(OBSERVABLE_UNIVERSE_RADIUS_LY * 0.90);
+    const farPos = {
+      x: GALACTIC_CENTER_WORLD_POS.x + farDistKm,
+      y: GALACTIC_CENTER_WORLD_POS.y,
+      z: GALACTIC_CENTER_WORLD_POS.z,
+    };
+    rig.snapToFocus('sgr-a', farPos, 10_000, EARTH_R);
+    expect(rig.step(0.05, farPos, EARTH_R).nearBoundary).toBe(true);
   });
 });

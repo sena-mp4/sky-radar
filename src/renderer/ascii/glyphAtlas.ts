@@ -106,8 +106,8 @@ export function createGlyphAtlas(): GlyphAtlasHandle {
   ctx.fillStyle = '#ffffff';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  // Crisp stroke weight with slight bright core so 1x desktop monitors never soften punctuation
-  ctx.font = `500 ${Math.floor(cellH * 0.84)}px Consolas, "Cascadia Mono", "Courier New", monospace`;
+  // Crisp stroke weight so 1x desktop monitors and full-screen ASCII lens stay razor-sharp
+  ctx.font = `600 ${Math.floor(cellH * 0.86)}px Consolas, "Cascadia Mono", "Courier New", monospace`;
 
   for (let track = 0; track < ASCII_TRACK_COUNT; track++) {
     const rowChars = ASCII_TRACK_CHARS[track];

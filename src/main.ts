@@ -64,6 +64,7 @@ let issState: IssFeedState = {
 };
 let neoCount = 0;
 
+let engineRef: UniverseEngine | null = null;
 let galaxyLayerRef: GalaxyLayer | null = null;
 let solarLayerRef: SolarLayer | null = null;
 let earthDetailLayerRef: EarthDetailLayer | null = null;
@@ -123,15 +124,18 @@ function flyToBody(id: string): void {
     return;
   }
   const altKm =
-    id === 'sgr-a'
-      ? target.radiusKm * 18
-      : target.name.includes('Nebula')
-        ? target.radiusKm * 0.52
-        : Math.max(target.radiusKm * target.defaultAltFactor, 18);
+    id === 'sgr-a' || id === 'cygnus-x1'
+      ? target.radiusKm * 20
+      : id === 'andromeda-m31'
+        ? target.radiusKm * 2.2
+        : target.name.includes('Nebula')
+          ? target.radiusKm * 0.65
+          : Math.max(target.radiusKm * target.defaultAltFactor, 18);
   cameraRig.flyTo(id, target.worldPos, altKm, target.radiusKm, 1.5);
 }
 
 function applyVisualPreferences(): void {
+  engineRef?.setVisualPreferences(prefs.visualPreset, prefs.asciiIntensity);
   galaxyLayerRef?.setVisualPreferences(prefs.visualPreset, prefs.asciiIntensity);
   solarLayerRef?.setVisualPreferences(prefs.visualPreset, prefs.asciiIntensity);
   earthDetailLayerRef?.setVisualPreferences(prefs.visualPreset, prefs.asciiIntensity);
@@ -156,6 +160,10 @@ const hud = new MinimalHud(hudRoot, {
     prefs.layers.satellites = !prefs.layers.satellites;
     applyLayerPreferences();
   },
+  onToggleOrbits: () => {
+    prefs.layers.orbits = !prefs.layers.orbits;
+    applyLayerPreferences();
+  },
   onResetCamera: () => flyToBody('earth'),
   onToggleHud: () => hud.setHidden(!hud.isHidden()),
   onCyclePreset: () => {
@@ -178,7 +186,10 @@ const maxDpr = prefs.quality === 'ultra' ? 2.0 : prefs.quality === 'high' ? 1.5 
 const engine = new UniverseEngine(canvas, maxDpr, {
   quality: prefs.quality,
   bloomStrength: prefs.bloomStrength,
+  visualPreset: prefs.visualPreset,
+  asciiIntensity: prefs.asciiIntensity,
 });
+engineRef = engine;
 const galaxyLayer = new GalaxyLayer(
   registry,
   prefs.quality,
@@ -398,6 +409,7 @@ function tick(nowMs: number): void {
       satCount: orbitalLayer.getSatelliteCount(),
       satSource: orbitalLayer.getSourceLabel(),
       showSatellites: prefs.layers.satellites,
+      showOrbits: prefs.layers.orbits,
       neoCount,
       visualPreset: prefs.visualPreset,
       asciiIntensity: prefs.asciiIntensity,

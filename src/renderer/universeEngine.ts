@@ -6,7 +6,7 @@
 
 import * as THREE from 'three';
 import type { CameraPose } from '../core/cameraRig';
-import type { QualityProfile } from '../core/preferences';
+import type { QualityProfile, VisualPreset } from '../core/preferences';
 import type { ScaleWeights, Vec3D } from '../core/universeScale';
 import { worldToCameraRelative } from '../core/universeScale';
 import { PostFxPipeline } from './postFx';
@@ -74,7 +74,12 @@ export class UniverseEngine {
   constructor(
     canvas: HTMLCanvasElement,
     maxDpr = 2.0,
-    options?: { quality?: QualityProfile; bloomStrength?: number },
+    options?: {
+      quality?: QualityProfile;
+      bloomStrength?: number;
+      visualPreset?: VisualPreset;
+      asciiIntensity?: number;
+    },
   ) {
     this.canvas = canvas;
     this.renderer = new THREE.WebGLRenderer({
@@ -102,6 +107,8 @@ export class UniverseEngine {
       this.camera,
       options?.quality ?? 'high',
       options?.bloomStrength ?? 0.65,
+      options?.visualPreset ?? 'dark-ascii-rpg',
+      options?.asciiIntensity ?? 0.72,
     );
 
     this.handleResize();
@@ -233,6 +240,11 @@ export class UniverseEngine {
   public setBloomStrength(strength: number): void {
     if (this.disposed) return;
     this.postFx.setBloomStrength(strength);
+  }
+
+  public setVisualPreferences(preset: VisualPreset, asciiIntensity: number): void {
+    if (this.disposed) return;
+    this.postFx.setAsciiPreferences(preset, asciiIntensity);
   }
 
   public setQuality(quality: QualityProfile): void {

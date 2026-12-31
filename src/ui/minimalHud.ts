@@ -33,6 +33,7 @@ export interface HudSnapshot {
   satCount: number;
   satSource: 'live' | 'bundled' | 'idle';
   showSatellites: boolean;
+  showOrbits: boolean;
   neoCount: number;
   visualPreset: VisualPreset;
   asciiIntensity: number;
@@ -46,18 +47,19 @@ export interface HudCallbacks {
   onCycleViewMode: () => void;
   onCycleFlightGear: () => void;
   onToggleSatellites: () => void;
+  onToggleOrbits: () => void;
   onResetCamera: () => void;
   onToggleHud: () => void;
   onCyclePreset: () => void;
   onAsciiIntensityChange: (value: number) => void;
 }
 
-type AtlasTabId = 'planets' | 'moons-dwarfs' | 'exoplanets-stars' | 'deep-space';
+type AtlasTabId = 'solar' | 'moons-dwarfs' | 'exoplanets-stars' | 'deep-space';
 
 const ATLAS_TABS: ReadonlyArray<{ id: AtlasTabId; label: string }> = [
-  { id: 'planets', label: 'Planets' },
+  { id: 'solar', label: 'Solar' },
   { id: 'moons-dwarfs', label: 'Moons & Dwarfs' },
-  { id: 'exoplanets-stars', label: 'Exoplanets & Stars' },
+  { id: 'exoplanets-stars', label: 'Stars & Exo' },
   { id: 'deep-space', label: 'Deep Space & NEOs' },
 ];
 
@@ -103,7 +105,7 @@ function formatUtcShort(d: Date): string {
 }
 
 function tabForKind(kind: CelestialKind): AtlasTabId {
-  if (kind === 'planet') return 'planets';
+  if (kind === 'planet') return 'solar';
   if (kind === 'moon' || kind === 'dwarf') return 'moons-dwarfs';
   if (kind === 'exoplanet' || kind === 'star') return 'exoplanets-stars';
   return 'deep-space';
@@ -124,6 +126,7 @@ export class MinimalHud {
   private readonly targetButtons = new Map<string, HTMLButtonElement>();
   private readonly atlasBtn: HTMLButtonElement;
   private readonly atlasPanel: HTMLElement;
+  private readonly atlasSearch: HTMLInputElement;
   private readonly atlasList: HTMLElement;
   private readonly atlasTabButtons = new Map<AtlasTabId, HTMLButtonElement>();
   private readonly helpBtn: HTMLButtonElement;
@@ -131,6 +134,7 @@ export class MinimalHud {
   private readonly viewBtn: HTMLButtonElement;
   private readonly gearBtn: HTMLButtonElement;
   private readonly satsBtn: HTMLButtonElement;
+  private readonly orbitsBtn: HTMLButtonElement;
   private readonly presetBtn: HTMLButtonElement;
   private readonly asciiSlider: HTMLInputElement;
   private readonly asciiValueLabel: HTMLElement;
@@ -140,7 +144,8 @@ export class MinimalHud {
   private hidden = false;
   private atlasOpen = false;
   private helpOpen = false;
-  private activeTab: AtlasTabId = 'planets';
+  private activeTab: AtlasTabId = 'solar';
+  private searchQuery = '';
   private atlasEntries: AtlasEntry[] = [];
   private currentFocusId = 'earth';
 
@@ -235,6 +240,17 @@ export class MinimalHud {
       atlasHeader.append(btn);
     }
 
+    this.atlasSearch = document.createElement('input');
+    this.atlasSearch.type = 'search';
+    this.atlasSearch.placeholder = 'Filter 75+ destinations…';
+    this.atlasSearch.className = 'hud-atlas-search';
+    this.atlasSearch.ariaLabel = 'Filter Atlas destinations';
+    this.atlasSearch.addEventListener('input', () => {
+      this.searchQuery = this.atlasSearch.value.trim().toLowerCase();
+      this.renderAtlasList();
+    });
+    atlasHeader.append(this.atlasSearch);
+
     this.atlasList = el('div', 'hud-atlas-list');
     this.atlasPanel.append(atlasHeader, this.atlasList);
 
@@ -273,6 +289,10 @@ export class MinimalHud {
     this.satsBtn.title = 'Toggle live orbital traffic';
     this.satsBtn.addEventListener('click', () => callbacks.onToggleSatellites());
 
+    this.orbitsBtn = el('button', 'hud-btn active', 'Orbits');
+    this.orbitsBtn.title = 'Toggle orbital guide lines';
+    this.orbitsBtn.addEventListener('click', () => callbacks.onToggleOrbits());
+
     const sep2 = el('span', 'hud-sep');
 
     this.presetBtn = el('button', 'hud-btn hud-btn-preset', 'ASCII RPG');
@@ -309,6 +329,7 @@ export class MinimalHud {
       this.viewBtn,
       this.gearBtn,
       this.satsBtn,
+      this.orbitsBtn,
       sep2,
       this.presetBtn,
       asciiWrap,
@@ -348,6 +369,7 @@ export class MinimalHud {
     this.viewBtn.textContent = VIEW_LABELS[snapshot.viewMode];
     this.gearBtn.textContent = GEAR_LABELS[snapshot.flightGear];
     this.satsBtn.classList.toggle('active', snapshot.showSatellites);
+    this.orbitsBtn.classList.toggle('active', snapshot.showOrbits);
 
     this.clockLabel.textContent = formatUtcShort(snapshot.simDate);
     this.speedLabel.textContent = snapshot.paused ? 'PAUSED' : snapshot.timeScaleLabel;
@@ -394,9 +416,17 @@ export class MinimalHud {
 
   private renderAtlasList(): void {
     this.atlasList.textContent = '';
-    const filtered = this.atlasEntries.filter((item) => tabForKind(item.kind) === this.activeTab);
+    const q = this.searchQuery;
+    const filtered = q
+      ? this.atlasEntries.filter(
+          (item) =>
+            item.name.toLowerCase().includes(q) ||
+            (item.subtitle?.toLowerCase().includes(q) ?? false) ||
+            item.kind.toLowerCase().includes(q),
+        )
+      : this.atlasEntries.filter((item) => tabForKind(item.kind) === this.activeTab);
     if (filtered.length === 0) {
-      this.atlasList.append(el('span', 'hud-atlas-empty', 'No objects in this sector yet.'));
+      this.atlasList.append(el('span', 'hud-atlas-empty', 'No matching worlds in the Atlas.'));
       return;
     }
 

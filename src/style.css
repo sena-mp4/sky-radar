@@ -172,9 +172,27 @@ body {
 .hud-atlas-header {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 4px;
   padding: 8px 10px;
   border-bottom: 1px solid var(--hud-border);
+}
+
+.hud-atlas-search {
+  flex: 1 1 150px;
+  min-width: 120px;
+  padding: 4px 8px;
+  border: 1px solid var(--hud-border);
+  border-radius: 4px;
+  background: rgba(3, 5, 8, 0.85);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 10px;
+  outline: none;
+}
+
+.hud-atlas-search:focus {
+  border-color: var(--accent);
 }
 
 .hud-atlas-list {

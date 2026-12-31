@@ -8,7 +8,9 @@
  */
 
 import {
+  GALAXY_BASE_KM,
   OBSERVABLE_UNIVERSE_RADIUS_KM,
+  OBSERVABLE_UNIVERSE_RADIUS_LY,
   Vec3D,
   addVec3,
   clamp,
@@ -22,6 +24,7 @@ import {
   scaleVec3,
   smoothstep,
   subVec3,
+  worldKmToGalacticLy,
 } from './universeScale';
 
 export type CameraControlMode = 'orbit' | 'free';
@@ -85,9 +88,9 @@ export interface CameraRigOptions {
 const MAX_PITCH_RAD = (85 * Math.PI) / 180;
 const MAX_TILT_RAD = (64 * Math.PI) / 180;
 const HORIZON_LOCK_TILT_RAD = (48 * Math.PI) / 180;
-const DEFAULT_MAX_DISTANCE_KM = 2.6e12;
-const BOUNDARY_SOFT_RATIO = 0.82;
-const BOUNDARY_ALERT_RATIO = 0.85;
+const DEFAULT_MAX_DISTANCE_KM = 3.1e12;
+const BOUNDARY_SOFT_RATIO = 0.94;
+const BOUNDARY_ALERT_RATIO = 0.88;
 const BOUNDARY_HARD_RATIO = 0.995;
 
 function computeBasisFromAngles(yawRad: number, pitchRad: number): {
@@ -468,7 +471,14 @@ export class CameraRig {
       this.freePos = { ...this.currentPos };
     }
     const distFromCenter = distanceVec3(this.currentPos, this.boundaryCenter);
-    this.nearBoundary = distFromCenter >= this.boundaryRadiusKm * BOUNDARY_ALERT_RATIO;
+    // For galactic-scale boundaries, measure in true light-years from Galactic Center
+    // so Earth/ISS/Saturn/Pluto (~26.7k ly) never falsely trigger the outer rim badge.
+    if (this.boundaryRadiusKm >= GALAXY_BASE_KM) {
+      const distLy = worldKmToGalacticLy(distFromCenter);
+      this.nearBoundary = distLy >= OBSERVABLE_UNIVERSE_RADIUS_LY * BOUNDARY_ALERT_RATIO;
+    } else {
+      this.nearBoundary = distFromCenter >= this.boundaryRadiusKm * BOUNDARY_ALERT_RATIO;
+    }
 
     return this.buildPose(focusWorldPos);
   }
