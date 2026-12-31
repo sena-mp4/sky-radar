@@ -26,6 +26,7 @@ export interface SceneFrameContext {
   simDate: Date;
   dtSec: number;
   elapsedSec: number;
+  dpr?: number;
 }
 
 export interface UniverseSceneLayer {
@@ -139,8 +140,12 @@ export class UniverseEngine {
     this.camera.quaternion.setFromRotationMatrix(this.basisMatrix);
     this.camera.updateMatrixWorld(true);
 
+    const frameCtx: SceneFrameContext = {
+      ...ctx,
+      dpr: this.renderer.getPixelRatio(),
+    };
     for (const layer of this.layers) {
-      layer.update(ctx);
+      layer.update(frameCtx);
     }
 
     this.postFx.render(this.scene, this.camera, ctx.dtSec);

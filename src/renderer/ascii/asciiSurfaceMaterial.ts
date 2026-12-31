@@ -1,15 +1,22 @@
 /**
- * Selective 3D-mapped ASCII Surface, Saturn Ring, and non-ASCII Fresnel Atmosphere shaders.
- * Every ShaderMaterial includes Three.js logarithmic depth buffer chunks explicitly so
- * planets, moons, rings, and asteroids render cleanly under logarithmicDepthBuffer: true.
- * Final ASCII pixel luminance is clamped <= 0.92 so selective HDR Bloom never blurs glyphs.
+ * Crisp screen-space micro-glyph ASCII Surface, Saturn Ring, and non-ASCII Fresnel Atmosphere shaders.
+ * Projects upright ~7×11 CSS px monospace glyphs in screen space (`gl_FragCoord.xy`) while snapping
+ * texture sampling to each glyph cell center via seam-guarded `dFdx(vUv)` / `dFdy(vUv)`.
+ * Every ShaderMaterial includes Three.js logarithmic depth buffer chunks explicitly.
+ * Lit ASCII luminance is strictly clamped <= 0.92 so selective HDR Bloom never blurs glyphs;
+ * Earth's brightest night city lights are added afterward and may gently exceed 1.0.
  */
 
 import * as THREE from 'three';
 import type { VisualPreset } from '../../core/preferences';
-import { presetToShaderMode } from './glyphAtlas';
+import {
+  ASCII_CELL_HEIGHT_PX,
+  ASCII_CELL_WIDTH_PX,
+  presetToShaderMode,
+} from './glyphAtlas';
 
 export const ASCII_MAX_LUMINANCE = 0.92;
+export const UV_SEAM_DERIV_LIMIT = 0.08;
 
 export interface PresetAsciiTuning {
   mode: number;
@@ -23,19 +30,20 @@ export interface PresetAsciiTuning {
 export function getPresetAsciiTuning(preset: VisualPreset): PresetAsciiTuning {
   const mode = presetToShaderMode(preset);
   if (preset === 'tactical-radar') {
-    return { mode, ambientFloor: 0.055, contrast: 1.25, glyphBoost: 1.08, maxLuminance: ASCII_MAX_LUMINANCE };
+    return { mode, ambientFloor: 0.018, contrast: 1.28, glyphBoost: 1.12, maxLuminance: ASCII_MAX_LUMINANCE };
   }
   if (preset === 'subtle-glyphs') {
-    return { mode, ambientFloor: 0.075, contrast: 1.05, glyphBoost: 0.65, maxLuminance: ASCII_MAX_LUMINANCE };
+    return { mode, ambientFloor: 0.032, contrast: 1.08, glyphBoost: 0.72, maxLuminance: ASCII_MAX_LUMINANCE };
   }
-  return { mode, ambientFloor: 0.03, contrast: 1.32, glyphBoost: 1.15, maxLuminance: ASCII_MAX_LUMINANCE };
+  return { mode, ambientFloor: 0.012, contrast: 1.36, glyphBoost: 1.18, maxLuminance: ASCII_MAX_LUMINANCE };
 }
 
 export interface AsciiSurfaceOptions {
   atlas: THREE.Texture;
   baseColor: string;
   track?: 0 | 1 | 2;
-  cellDensity?: number;
+  cellScale?: number;
+  dpr?: number;
   detectOcean?: boolean;
   isGas?: boolean;
   asciiIntensity?: number;
@@ -60,7 +68,8 @@ export interface AsciiSurfaceHandle {
     uSunDir: { value: THREE.Vector3 };
     uTime: { value: number };
     uAsciiIntensity: { value: number };
-    uCellDensity: { value: number };
+    uDpr: { value: number };
+    uCellScale: { value: number };
     uCameraDistRatio: { value: number };
     uTrack: { value: number };
     uDetectOcean: { value: number };
@@ -108,7 +117,8 @@ uniform vec3 uBaseColor;
 uniform vec3 uSunDir;
 uniform float uTime;
 uniform float uAsciiIntensity;
-uniform float uCellDensity;
+uniform float uDpr;
+uniform float uCellScale;
 uniform float uCameraDistRatio;
 uniform float uTrack;
 uniform float uDetectOcean;
@@ -128,8 +138,8 @@ float sampleGlyph(float trackIndex, float lumIndex, vec2 cellUv) {
   float row = clamp(floor(trackIndex + 0.5), 0.0, 2.0);
   // Flip V inside cell because flipY=false puts glyph top at smaller V
   vec2 atlasUv = vec2(
-    (col + clamp(cellUv.x, 0.06, 0.94)) / 16.0,
-    (row + clamp(1.0 - cellUv.y, 0.06, 0.94)) / 3.0
+    (col + clamp(cellUv.x, 0.03, 0.97)) / 16.0,
+    (row + clamp(1.0 - cellUv.y, 0.03, 0.97)) / 3.0
   );
   return texture2D(uAtlas, atlasUv).r;
 }
@@ -139,40 +149,47 @@ void main() {
   vec3 V = normalize(cameraPosition - vWorldPos);
   vec3 L = normalize(uSunDir);
 
-  // Soft analytical terminator wrapping sunlight cleanly across curved surfaces
+  // Soft analytical terminator wrapping sunlight cleanly while deepening the dark void side
   float ndotlRaw = dot(N, L);
-  float ndotl = smoothstep(-0.14, 0.92, ndotlRaw);
+  float ndotl = smoothstep(-0.10, 0.88, ndotlRaw);
   float dayLit = max(ndotlRaw, 0.0);
 
-  // Quantize cell tiling softly by camera distance so glyphs stay crisp without moire
-  float distFactor = clamp(2.2 / max(uCameraDistRatio, 1.35), 0.36, 1.35);
-  float density = max(18.0, uCellDensity * distFactor);
-  // 2:1 aspect grid (characters are taller than wide)
-  vec2 grid = vec2(density, density * 0.5);
+  // Upright crisp screen-space monospace micro-grid (~7×11 CSS px scaled by DPR)
+  vec2 cellSizePx = max(vec2(3.0, 5.0), vec2(${ASCII_CELL_WIDTH_PX.toFixed(1)}, ${ASCII_CELL_HEIGHT_PX.toFixed(1)}) * uDpr * uCellScale);
+  vec2 cellIdPx = floor(gl_FragCoord.xy / cellSizePx);
+  vec2 cellLocal = fract(gl_FragCoord.xy / cellSizePx);
 
-  vec2 uvBase = vUv;
+  // Snap texture sample to cell center using screen-space derivatives; guard equirectangular UV seam
+  vec2 duvDx = dFdx(vUv);
+  vec2 duvDy = dFdy(vUv);
+  float uvDerivMag = max(length(duvDx), length(duvDy));
+  float seamSafe = uvDerivMag < ${UV_SEAM_DERIV_LIMIT.toFixed(2)} ? 1.0 : 0.0;
+
+  vec2 offsetPx = (0.5 - cellLocal) * cellSizePx;
+  vec2 snappedUv = vUv + (duvDx * offsetPx.x + duvDy * offsetPx.y) * seamSafe;
+  snappedUv.y = clamp(snappedUv.y, 0.001, 0.999);
+  snappedUv.x = fract(snappedUv.x);
+
+  vec2 uvSmooth = vUv;
+  vec2 uvCell = snappedUv;
   if (uIsGas > 0.5) {
-    // Gentle zonal atmospheric drift for gas giants and clouds
-    uvBase.x = fract(uvBase.x + uTime * 0.004 * (0.6 + 0.8 * abs(vLocalDir.y)));
+    // Gentle zonal atmospheric drift applied after derivative calculation so seams never spike
+    float drift = uTime * 0.0038 * (0.6 + 0.8 * abs(vLocalDir.y));
+    uvSmooth.x = fract(uvSmooth.x + drift);
+    uvCell.x = fract(uvCell.x + drift);
   }
 
-  vec2 cellCoord = uvBase * grid;
-  vec2 cellId = floor(cellCoord);
-  vec2 cellUv = fract(cellCoord);
-  vec2 sampleUv = (cellId + 0.5) / grid;
-
-  // Base albedo (cell-quantized for ASCII crispness, full-res for realistic blend)
-  vec3 albedoSmooth = uHasMap > 0.5 ? texture2D(uMap, uvBase).rgb : uBaseColor;
-  vec3 albedoCell = uHasMap > 0.5 ? texture2D(uMap, sampleUv).rgb : uBaseColor;
+  vec3 albedoSmooth = uHasMap > 0.5 ? texture2D(uMap, uvSmooth).rgb : uBaseColor;
+  vec3 albedoCell = uHasMap > 0.5 ? texture2D(uMap, uvCell).rgb : uBaseColor;
 
   // Detect liquid oceans (specular map when present + smooth blue chroma fallback)
   float oceanMask = 0.0;
   if (uDetectOcean > 0.5) {
     float chromaBlue = smoothstep(0.03, 0.14, albedoCell.b - max(albedoCell.r * 1.12, albedoCell.g * 0.94))
-      * smoothstep(0.06, 0.22, albedoCell.b);
+      * smoothstep(0.05, 0.20, albedoCell.b);
     if (uHasSpecularMap > 0.5) {
-      float specVal = texture2D(uSpecularMap, sampleUv).r;
-      oceanMask = max(smoothstep(0.32, 0.65, specVal), chromaBlue * 0.7);
+      float specVal = texture2D(uSpecularMap, uvCell).r;
+      oceanMask = max(smoothstep(0.32, 0.65, specVal), chromaBlue * 0.72);
     } else {
       oceanMask = chromaBlue;
     }
@@ -187,74 +204,86 @@ void main() {
 
   // Smooth specular sunlight glint over liquid ocean cells
   vec3 H = normalize(L + V);
-  float oceanSpec = pow(max(dot(N, H), 0.0), 34.0) * oceanMask * dayLit * 0.62;
+  float oceanSpec = pow(max(dot(N, H), 0.0), 36.0) * oceanMask * dayLit * 0.68;
 
-  // Compute physical surface luminance driving glyph density
+  // Physical luminance driving glyph density with delicate low-light punctuation
   float cellTexLum = dot(albedoCell, vec3(0.299, 0.587, 0.114));
-  float shadeLum = (0.34 + 0.66 * cellTexLum) * ndotl + oceanSpec;
+  float landPop = mix(1.16, 0.94, oceanMask);
+  float shadeLum = (0.18 + 0.82 * cellTexLum) * ndotl * landPop + oceanSpec;
 
-  // Subtle animated shimmer for ocean reflection track
   float lumForGlyph = shadeLum;
   if (trackIndex > 0.5 && trackIndex < 1.5) {
-    float wave = sin(uTime * 1.9 + cellId.x * 0.45 + cellId.y * 0.9) * 0.09;
+    float wave = sin(uTime * 1.85 + cellIdPx.x * 0.28 + cellIdPx.y * 0.62) * 0.08;
     lumForGlyph = clamp(shadeLum + wave * ndotl, 0.0, 1.0);
   } else if (trackIndex > 1.5) {
-    float wisp = sin(uTime * 0.8 + cellId.x * 0.22 - cellId.y * 0.35) * 0.04;
+    float wisp = sin(uTime * 0.75 + cellIdPx.x * 0.18 - cellIdPx.y * 0.34) * 0.04;
     lumForGlyph = clamp(shadeLum + wisp * ndotl, 0.0, 1.0);
   }
 
-  float glyph = sampleGlyph(trackIndex, clamp(pow(max(lumForGlyph, 0.0), 0.82), 0.0, 1.0), cellUv);
+  float glyphRaw = sampleGlyph(trackIndex, clamp(pow(max(lumForGlyph, 0.0), 0.84), 0.0, 1.0), cellLocal);
+  float glyph = smoothstep(0.18, 0.78, glyphRaw);
 
-  // Subtle faint terminal frame on lit faces in dark-ascii-rpg / tactical modes
-  float cellEdge = smoothstep(0.0, 0.08, cellUv.x) * smoothstep(0.0, 0.08, 1.0 - cellUv.x)
-    * smoothstep(0.0, 0.08, cellUv.y) * smoothstep(0.0, 0.08, 1.0 - cellUv.y);
+  // Realistic lit base (deep void shadow hemisphere + crisp sunlit side)
+  vec3 shadowVoid = vec3(0.011, 0.019, 0.031); // #030508
+  vec3 realisticLit = mix(shadowVoid, albedoSmooth * (uAmbientFloor + ndotl * 0.88), smoothstep(-0.08, 0.25, ndotlRaw))
+    + vec3(0.75, 0.86, 1.0) * oceanSpec * 0.65;
 
-  // Realistic lit base (used when uAsciiIntensity < 1 and for subtle-glyphs preset)
-  vec3 realisticLit = albedoSmooth * (uAmbientFloor + ndotl * 0.82) + vec3(0.75, 0.86, 1.0) * oceanSpec * 0.7;
-
-  // City lights on Earth night hemisphere
-  vec3 nightGlow = vec3(0.0);
-  if (uHasNightMap > 0.5) {
-    float nightFactor = smoothstep(0.18, -0.22, ndotlRaw);
-    vec3 city = texture2D(uNightMap, uvBase).rgb;
-    nightGlow = city * vec3(1.0, 0.76, 0.46) * nightFactor * 0.58;
-  }
-
-  // Preset color styling
-  vec3 shadowVoid = vec3(0.011, 0.019, 0.031); // #030508 linear-ish deep void
+  // Preset color styling — zero visible box/mosaic backgrounds
   vec3 asciiColor;
   if (uPreset > 0.5 && uPreset < 1.5) {
-    // tactical-radar: cool cyan/slate telemetry tint with warm amber terminator highlight
-    vec3 cyanTint = mix(vec3(0.18, 0.58, 0.76), vec3(0.62, 0.90, 0.98), clamp(cellTexLum + 0.15, 0.0, 1.0));
-    float termBand = smoothstep(0.02, 0.25, ndotlRaw) * smoothstep(0.55, 0.18, ndotlRaw);
-    vec3 amberEdge = vec3(0.96, 0.68, 0.26) * termBand * 0.45;
-    vec3 ink = (cyanTint * (0.28 + ndotl * 0.82) + amberEdge + oceanSpec * vec3(0.75, 0.95, 1.0));
-    float bgMix = (0.04 + 0.16 * ndotl) * cellEdge;
-    asciiColor = mix(shadowVoid, ink, glyph * (0.22 + 0.78 * ndotl)) + cyanTint * bgMix * 0.28;
+    // tactical-radar: crisp cyan oceans + warm amber/ivory land on deep slate-black void
+    vec3 oceanCyan = mix(vec3(0.12, 0.50, 0.72), vec3(0.46, 0.88, 0.98), clamp(cellTexLum + 0.18, 0.0, 1.0));
+    vec3 landAmber = mix(vec3(0.68, 0.50, 0.26), vec3(0.95, 0.84, 0.60), clamp(cellTexLum * 1.15 + 0.12, 0.0, 1.0));
+    vec3 tint = mix(landAmber, oceanCyan, oceanMask);
+    vec3 ink = tint * (0.20 + ndotl * 0.90) + vec3(0.84, 0.96, 1.0) * oceanSpec * 0.75;
+    vec3 darkBg = mix(shadowVoid, tint * (0.04 + 0.045 * ndotl), smoothstep(0.04, 0.5, ndotl));
+    asciiColor = mix(darkBg, ink, glyph * smoothstep(0.02, 0.22, ndotl + oceanSpec));
   } else if (uPreset >= 1.5) {
-    // subtle-glyphs: natural planetary color with delicate surface glyph weave
-    vec3 weaveTint = mix(albedoSmooth * 0.82, albedoCell * 1.16, 0.35);
-    asciiColor = realisticLit * (0.86 + 0.14 * (glyph * 2.0 - 0.35)) + weaveTint * glyph * ndotl * 0.16;
+    // subtle-glyphs: ~60% realistic lit surface with delicate crisp ASCII ink woven into midtones/highlights
+    vec3 boosted = mix(albedoCell, normalize(albedoCell + vec3(0.001)) * min(length(albedoCell) * 1.24, 0.92), 0.28);
+    vec3 ink = boosted * (0.18 + 0.92 * ndotl) + vec3(0.82, 0.92, 1.0) * oceanSpec * 0.65;
+    vec3 woven = mix(realisticLit * 0.84, ink, glyph * smoothstep(0.08, 0.42, ndotl + oceanSpec) * 0.58);
+    asciiColor = mix(realisticLit, woven, 0.78);
   } else {
-    // dark-ascii-rpg: crisp luminous glyphs colored by authentic albedo fading into near-black void
-    vec3 boostedAlbedo = mix(albedoCell, normalize(albedoCell + vec3(0.001)) * min(length(albedoCell) * 1.25, 0.92), 0.32);
-    vec3 ink = boostedAlbedo * (0.16 + 0.96 * ndotl) + vec3(0.82, 0.92, 1.0) * oceanSpec * 0.75;
-    vec3 darkBack = albedoCell * (uAmbientFloor + 0.08 * ndotl) * cellEdge;
-    asciiColor = mix(mix(shadowVoid, darkBack, smoothstep(-0.08, 0.35, ndotlRaw)), ink, glyph * smoothstep(0.01, 0.25, ndotl + oceanSpec));
+    // dark-ascii-rpg: razor-sharp colored glyphs emerging organically out of #030508 void
+    vec3 boostedAlbedo = mix(
+      albedoCell,
+      normalize(albedoCell + vec3(0.001)) * min(length(albedoCell) * 1.32, 0.92),
+      0.36
+    );
+    vec3 ink = boostedAlbedo * (0.14 + 0.98 * pow(ndotl, 0.88)) * landPop
+      + vec3(0.84, 0.93, 1.0) * oceanSpec * 0.80;
+    vec3 darkBg = mix(
+      shadowVoid,
+      albedoCell * (0.045 + 0.055 * ndotl),
+      smoothstep(0.02, 0.36, ndotl)
+    );
+    asciiColor = mix(darkBg, ink, glyph * smoothstep(0.02, 0.22, ndotl + oceanSpec * 1.1));
   }
 
-  vec3 finalColor = mix(realisticLit, asciiColor, uAsciiIntensity) + nightGlow;
+  vec3 litOut = mix(realisticLit, asciiColor, uAsciiIntensity);
 
-  // Strict luminance ceiling so selective HDR Bloom (threshold 1.0) never blurs ASCII glyphs
-  float maxChannel = max(finalColor.r, max(finalColor.g, finalColor.b));
+  // Strict luminance ceiling on lit ASCII pixels so HDR Bloom (threshold 1.0) never blurs glyphs
+  float maxChannel = max(litOut.r, max(litOut.g, litOut.b));
   if (maxChannel > uMaxLuminance) {
-    finalColor *= uMaxLuminance / maxChannel;
+    litOut *= uMaxLuminance / maxChannel;
   }
+
+  // Sharp golden night city lights on Earth's unlit hemisphere (allowed to gently exceed 1.0 for subtle glow)
+  vec3 nightGlow = vec3(0.0);
+  if (uHasNightMap > 0.5) {
+    float nightFactor = smoothstep(0.14, -0.22, ndotlRaw);
+    vec3 city = texture2D(uNightMap, uvSmooth).rgb;
+    float cityPeak = smoothstep(0.08, 0.92, dot(city, vec3(0.299, 0.587, 0.114)));
+    nightGlow = city * mix(vec3(0.95, 0.66, 0.32), vec3(1.18, 0.92, 0.56), cityPeak) * nightFactor * 1.05;
+  }
+
+  vec3 finalColor = litOut + nightGlow;
 
   float finalAlpha = uOpacity;
   if (uHasMap > 0.5 && uOpacity < 0.999) {
-    float texA = texture2D(uMap, uvBase).a;
-    finalAlpha *= texA;
+    float texA = texture2D(uMap, uvSmooth).a;
+    finalAlpha *= texA * mix(1.0, mix(0.18, 1.0, glyph), uAsciiIntensity);
   }
 
   gl_FragColor = vec4(finalColor, finalAlpha);
@@ -276,7 +305,8 @@ export function createAsciiSurfaceMaterial(options: AsciiSurfaceOptions): AsciiS
     uSunDir: { value: new THREE.Vector3(1, 0.2, 0.4).normalize() },
     uTime: { value: 0 },
     uAsciiIntensity: { value: options.asciiIntensity ?? 0.72 },
-    uCellDensity: { value: options.cellDensity ?? 132 },
+    uDpr: { value: options.dpr ?? 1.0 },
+    uCellScale: { value: options.cellScale ?? 1.0 },
     uCameraDistRatio: { value: 3.0 },
     uTrack: { value: options.track ?? 0 },
     uDetectOcean: { value: options.detectOcean ? 1 : 0 },
@@ -308,6 +338,8 @@ export interface AsciiRingHandle {
     uSunDirLocal: { value: THREE.Vector3 };
     uTime: { value: number };
     uAsciiIntensity: { value: number };
+    uDpr: { value: number };
+    uCellScale: { value: number };
     uPreset: { value: number };
     uInnerRadius: { value: number };
     uOuterRadius: { value: number };
@@ -340,6 +372,8 @@ uniform float uHasMap;
 uniform vec3 uSunDirLocal;
 uniform float uTime;
 uniform float uAsciiIntensity;
+uniform float uDpr;
+uniform float uCellScale;
 uniform float uPreset;
 uniform float uInnerRadius;
 uniform float uOuterRadius;
@@ -351,16 +385,23 @@ varying vec3 vLocalPos;
 float sampleRingGlyph(float lumIndex, vec2 cellUv) {
   float col = clamp(floor(lumIndex * 15.999), 0.0, 15.0);
   vec2 atlasUv = vec2(
-    (col + clamp(cellUv.x, 0.06, 0.94)) / 16.0,
-    (2.0 + clamp(1.0 - cellUv.y, 0.06, 0.94)) / 3.0
+    (col + clamp(cellUv.x, 0.03, 0.97)) / 16.0,
+    (2.0 + clamp(1.0 - cellUv.y, 0.03, 0.97)) / 3.0
   );
   return texture2D(uAtlas, atlasUv).r;
 }
 
 void main() {
+  // Upright screen-space micro-grid snapped radially via derivatives
+  vec2 cellSizePx = max(vec2(3.0, 5.0), vec2(${ASCII_CELL_WIDTH_PX.toFixed(1)}, ${ASCII_CELL_HEIGHT_PX.toFixed(1)}) * uDpr * uCellScale);
+  vec2 cellLocal = fract(gl_FragCoord.xy / cellSizePx);
+  vec2 offsetPx = (0.5 - cellLocal) * cellSizePx;
+
   float r = length(vLocalPos.xy);
-  float rNorm = clamp((r - uInnerRadius) / max(0.001, uOuterRadius - uInnerRadius), 0.0, 1.0);
-  float angle = atan(vLocalPos.y, vLocalPos.x) / (2.0 * PI) + 0.5;
+  float rNormRaw = clamp((r - uInnerRadius) / max(0.001, uOuterRadius - uInnerRadius), 0.0, 1.0);
+  float drDx = dFdx(rNormRaw);
+  float drDy = dFdy(rNormRaw);
+  float rNorm = clamp(rNormRaw + drDx * offsetPx.x + drDy * offsetPx.y, 0.0, 1.0);
 
   // Ring albedo + alpha from saturn-ring.png with procedural Cassini-gap fallback
   vec4 tex = uHasMap > 0.5 ? texture2D(uMap, vec2(rNorm, 0.5)) : vec4(0.84, 0.77, 0.61, 0.8);
@@ -381,27 +422,26 @@ void main() {
     float d = length(closest);
     shadow = smoothstep(0.94, 1.06, d);
   }
-  float lit = mix(0.08, 0.92, shadow);
+  float lit = mix(0.04, 0.94, shadow);
 
-  // Track 2 wispy polar ASCII grid orbiting gently around Saturn
-  vec2 ringGrid = vec2(220.0, 26.0);
-  vec2 pUv = vec2(fract(angle + uTime * 0.003), rNorm);
-  vec2 cellUv = fract(pUv * ringGrid);
-  float lum = dot(tex.rgb, vec3(0.299, 0.587, 0.114)) * lit;
-  float glyph = sampleRingGlyph(clamp(lum * 1.15, 0.0, 1.0), cellUv);
+  float shimmer = sin(uTime * 0.7 + rNorm * 28.0) * 0.03 * lit;
+  float lum = dot(tex.rgb, vec3(0.299, 0.587, 0.114)) * lit + shimmer;
+  float glyphRaw = sampleRingGlyph(clamp(lum * 1.18, 0.0, 1.0), cellLocal);
+  float glyph = smoothstep(0.18, 0.78, glyphRaw);
 
   vec3 baseCol = uPreset > 0.5 && uPreset < 1.5
-    ? mix(vec3(0.28, 0.72, 0.88), vec3(0.92, 0.76, 0.45), rNorm * 0.35)
+    ? mix(vec3(0.26, 0.72, 0.88), vec3(0.94, 0.78, 0.48), rNorm * 0.42)
     : tex.rgb;
 
   vec3 realistic = baseCol * lit * 0.88;
-  vec3 asciiCol = mix(baseCol * 0.12 * lit, baseCol * (0.28 + 0.88 * lit), glyph);
+  vec3 darkBg = baseCol * 0.06 * lit;
+  vec3 asciiCol = mix(darkBg, baseCol * (0.20 + 0.92 * lit), glyph);
   vec3 finalColor = mix(realistic, asciiCol, uAsciiIntensity);
 
   float maxC = max(finalColor.r, max(finalColor.g, finalColor.b));
   if (maxC > uMaxLuminance) finalColor *= uMaxLuminance / maxC;
 
-  gl_FragColor = vec4(finalColor, alpha * mix(0.84, 0.65 + 0.35 * glyph, uAsciiIntensity * 0.7));
+  gl_FragColor = vec4(finalColor, alpha * mix(0.84, 0.34 + 0.66 * glyph, uAsciiIntensity * 0.82));
   #include <logdepthbuf_fragment>
 }
 `;
@@ -412,6 +452,7 @@ export function createAsciiRingMaterial(
   outerRadius: number,
   preset: VisualPreset,
   asciiIntensity: number,
+  dpr = 1.0,
 ): AsciiRingHandle {
   const tuning = getPresetAsciiTuning(preset);
   const uniforms: AsciiRingHandle['uniforms'] = {
@@ -421,6 +462,8 @@ export function createAsciiRingMaterial(
     uSunDirLocal: { value: new THREE.Vector3(1, 0.1, 0.3).normalize() },
     uTime: { value: 0 },
     uAsciiIntensity: { value: asciiIntensity },
+    uDpr: { value: dpr },
+    uCellScale: { value: 1.0 },
     uPreset: { value: tuning.mode },
     uInnerRadius: { value: innerRadius },
     uOuterRadius: { value: outerRadius },
@@ -484,7 +527,7 @@ void main() {
   float facing = clamp(dot(N, -V), 0.0, 1.0);
   float rim = pow(facing, uPower);
   float sunWrap = smoothstep(-0.28, 0.78, dot(N, L));
-  float alpha = rim * (0.12 + 0.88 * sunWrap) * uIntensity;
+  float alpha = rim * (0.10 + 0.90 * sunWrap) * uIntensity;
 
   // Ethereal non-ASCII halo kept strictly under HDR bloom threshold so ASCII solids stay razor-sharp
   vec3 glow = uColor * alpha * 0.90;

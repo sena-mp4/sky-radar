@@ -339,6 +339,7 @@ export class SolarLayer implements UniverseSceneLayer {
       if (ascii) {
         ascii.uniforms.uSunDir.value.copy(this.tmpVec);
         ascii.uniforms.uTime.value = ctx.elapsedSec;
+        ascii.uniforms.uDpr.value = ctx.dpr ?? 1.0;
         ascii.uniforms.uCameraDistRatio.value = dist / Math.max(1, st.def.radiusKm);
       }
 
@@ -346,11 +347,13 @@ export class SolarLayer implements UniverseSceneLayer {
         this.earthCloudsMesh.rotation.y = simHours * 0.014;
         this.earthCloudsAscii.uniforms.uSunDir.value.copy(this.tmpVec);
         this.earthCloudsAscii.uniforms.uTime.value = ctx.elapsedSec;
+        this.earthCloudsAscii.uniforms.uDpr.value = ctx.dpr ?? 1.0;
         this.earthCloudsAscii.uniforms.uCameraDistRatio.value = dist / Math.max(1, st.def.radiusKm);
       }
 
       if (id === 'saturn' && this.saturnRingHandle && this.saturnRingMesh) {
         this.saturnRingHandle.uniforms.uTime.value = ctx.elapsedSec;
+        this.saturnRingHandle.uniforms.uDpr.value = ctx.dpr ?? 1.0;
         this.saturnRingMesh.getWorldQuaternion(this.tmpQuat).invert();
         this.saturnRingHandle.uniforms.uSunDirLocal.value.copy(this.tmpVec).applyQuaternion(this.tmpQuat).normalize();
       }
@@ -393,6 +396,7 @@ export class SolarLayer implements UniverseSceneLayer {
       this.tmpVec.set(sunRel.x - rel.x, sunRel.y - rel.y, sunRel.z - rel.z).normalize();
       entry.ascii.uniforms.uSunDir.value.copy(this.tmpVec);
       entry.ascii.uniforms.uTime.value = ctx.elapsedSec;
+      entry.ascii.uniforms.uDpr.value = ctx.dpr ?? 1.0;
     }
   }
 
@@ -473,7 +477,7 @@ export class SolarLayer implements UniverseSceneLayer {
         atlas: this.atlas.texture,
         baseColor: def.color,
         track: isGas ? 2 : 0,
-        cellDensity: def.kind === 'moon' ? 88 : isGas ? 148 : 138,
+        cellScale: 1.0,
         detectOcean: isEarth,
         isGas,
         asciiIntensity: this.asciiIntensity,
@@ -524,12 +528,12 @@ export class SolarLayer implements UniverseSceneLayer {
           atlas: this.atlas.texture,
           baseColor: '#e6f0ff',
           track: 2,
-          cellDensity: 120,
+          cellScale: 1.0,
           isGas: true,
           asciiIntensity: this.asciiIntensity * 0.72,
           preset: this.preset,
           transparent: true,
-          opacity: 0.42,
+          opacity: 0.36,
           depthWrite: false,
         });
         this.loadTexAsync(PLANET_TEXTURES.earthClouds, (tex) => {
@@ -683,7 +687,7 @@ export class SolarLayer implements UniverseSceneLayer {
         atlas: this.atlas.texture,
         baseColor: neo.meta?.hazardous ? '#e0634e' : '#96a5ba',
         track: 0,
-        cellDensity: 36,
+        cellScale: 1.0,
         asciiIntensity: this.asciiIntensity,
         preset: this.preset,
       });

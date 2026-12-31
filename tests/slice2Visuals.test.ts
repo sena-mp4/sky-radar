@@ -8,13 +8,19 @@ import {
 } from '../src/core/celestialRegistry';
 import { distanceVec3 } from '../src/core/universeScale';
 import {
+  ASCII_ATLAS_HEIGHT,
+  ASCII_ATLAS_WIDTH,
+  ASCII_CELL_HEIGHT_PX,
+  ASCII_CELL_WIDTH_PX,
   ASCII_CELLS_PER_ROW,
   ASCII_TRACK_CHARS,
   ASCII_TRACK_COUNT,
+  computeScreenCellSizePx,
   presetToShaderMode,
 } from '../src/renderer/ascii/glyphAtlas';
 import {
   ASCII_MAX_LUMINANCE,
+  UV_SEAM_DERIV_LIMIT,
   getPresetAsciiTuning,
 } from '../src/renderer/ascii/asciiSurfaceMaterial';
 import {
@@ -86,9 +92,35 @@ describe('Slice 2 celestial & ASCII visual contracts', () => {
 
   it('keeps 3-track ASCII atlas structure and preset luminance guard strictly below bloom threshold', () => {
     expect(ASCII_TRACK_CHARS).toHaveLength(ASCII_TRACK_COUNT);
+    expect(ASCII_ATLAS_WIDTH).toBe(1024);
+    expect(ASCII_ATLAS_HEIGHT).toBe(288);
+    expect(ASCII_CELL_WIDTH_PX).toBe(7.0);
+    expect(ASCII_CELL_HEIGHT_PX).toBe(11.0);
     for (const row of ASCII_TRACK_CHARS) {
       expect(row).toHaveLength(ASCII_CELLS_PER_ROW);
     }
+
+    const cell1x = computeScreenCellSizePx(1.0);
+    expect(cell1x.widthPx).toBe(7.0);
+    expect(cell1x.heightPx).toBe(11.0);
+    const cell2x = computeScreenCellSizePx(2.0);
+    expect(cell2x.widthPx).toBe(14.0);
+    expect(cell2x.heightPx).toBe(22.0);
+    const cellTiny = computeScreenCellSizePx(0.1);
+    expect(cellTiny.widthPx).toBeGreaterThanOrEqual(3.0);
+    expect(cellTiny.heightPx).toBeGreaterThanOrEqual(5.0);
+    expect(UV_SEAM_DERIV_LIMIT).toBeGreaterThan(0.01);
+    expect(UV_SEAM_DERIV_LIMIT).toBeLessThan(0.2);
+
+    const asciiSrc = fs.readFileSync(
+      path.resolve('src/renderer/ascii/asciiSurfaceMaterial.ts'),
+      'utf8',
+    );
+    expect(asciiSrc).toContain('gl_FragCoord.xy / cellSizePx');
+    expect(asciiSrc).toContain('dFdx(vUv)');
+    expect(asciiSrc).toContain('dFdy(vUv)');
+    expect(asciiSrc).toContain('seamSafe');
+    expect(asciiSrc).toContain('uDpr');
 
     expect(presetToShaderMode('dark-ascii-rpg')).toBe(0);
     expect(presetToShaderMode('tactical-radar')).toBe(1);
