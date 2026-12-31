@@ -1,13 +1,18 @@
 /**
  * Minimal dark translucent HUD with zero overlaps across 360px..4K.
+ * Hosts searchable Atlas drawer, 4-Tab Options drawer (`O`), `Ctrl+K` Spotlight Search,
+ * live FPS micro-monitor, Audio toggle (`M`), Cinema Mode (`H`), and toast notifications.
  * Built strictly with DOM createElement + textContent (zero innerHTML, zero inline style).
  */
 
 import type { CameraControlMode, FlightSpeedGear, ViewMode } from '../core/cameraRig';
 import type { CelestialKind } from '../core/celestialRegistry';
-import type { VisualPreset } from '../core/preferences';
+import type { AppPreferences, QualityProfile, VisualPreset } from '../core/preferences';
+import type { SpaceWeatherState } from '../core/spaceWeather';
 import type { ScalePlane } from '../core/universeScale';
 import { formatDistance } from '../core/universeScale';
+import { OptionsPanel } from './optionsPanel';
+import { SpotlightSearchModal, type SpotlightItem } from './spotlightSearch';
 
 export interface AtlasEntry {
   id: string;
@@ -37,10 +42,15 @@ export interface HudSnapshot {
   neoCount: number;
   visualPreset: VisualPreset;
   asciiIntensity: number;
+  prefs: AppPreferences;
+  perf: { fps: number; frameMs: number };
+  spaceWeather: SpaceWeatherState;
+  activeTourLabel: string | null;
 }
 
 export interface HudCallbacks {
   onSelectTarget: (targetId: string) => void;
+  onSelectSpotlightItem: (item: SpotlightItem) => void;
   onTogglePause: () => void;
   onStepSpeed: (direction: -1 | 1) => void;
   onJumpLive: () => void;
@@ -48,10 +58,18 @@ export interface HudCallbacks {
   onCycleFlightGear: () => void;
   onToggleSatellites: () => void;
   onToggleOrbits: () => void;
+  onToggleAudio: () => void;
   onResetCamera: () => void;
   onToggleHud: () => void;
   onCyclePreset: () => void;
   onAsciiIntensityChange: (value: number) => void;
+  onApplyQualityPreset: (quality: QualityProfile) => void;
+  onPatchPreferences: (mutator: (prefs: AppPreferences) => void) => void;
+  onApplyVisualPreset: (preset: VisualPreset) => void;
+  onStartTour: (tourId: string) => void;
+  onStopTour: () => void;
+  onCapturePostcard: () => void;
+  onCopyViewLink: () => void;
 }
 
 type AtlasTabId = 'solar' | 'moons-dwarfs' | 'exoplanets-stars' | 'deep-space';
@@ -120,6 +138,9 @@ export class MinimalHud {
   private readonly altLabel: HTMLElement;
   private readonly modeBadge: HTMLElement;
   private readonly rimBadge: HTMLElement;
+  private readonly fpsPill: HTMLElement;
+  private readonly weatherChip: HTMLElement;
+  private readonly tourPill: HTMLElement;
   private readonly clockLabel: HTMLElement;
   private readonly speedLabel: HTMLElement;
   private readonly pauseBtn: HTMLButtonElement;
@@ -135,11 +156,17 @@ export class MinimalHud {
   private readonly gearBtn: HTMLButtonElement;
   private readonly satsBtn: HTMLButtonElement;
   private readonly orbitsBtn: HTMLButtonElement;
+  private readonly searchBtn: HTMLButtonElement;
+  private readonly audioBtn: HTMLButtonElement;
+  private readonly optionsBtn: HTMLButtonElement;
   private readonly presetBtn: HTMLButtonElement;
   private readonly asciiSlider: HTMLInputElement;
   private readonly asciiValueLabel: HTMLElement;
   private readonly statusChip: HTMLElement;
   private readonly hiddenHint: HTMLButtonElement;
+  private readonly toastEl: HTMLElement;
+  private readonly optionsPanel: OptionsPanel;
+  private readonly spotlight: SpotlightSearchModal;
 
   private hidden = false;
   private atlasOpen = false;
@@ -148,6 +175,7 @@ export class MinimalHud {
   private searchQuery = '';
   private atlasEntries: AtlasEntry[] = [];
   private currentFocusId = 'earth';
+  private toastTimerId: number | null = null;
 
   constructor(root: HTMLElement, callbacks: HudCallbacks) {
     this.root = root;
@@ -156,7 +184,7 @@ export class MinimalHud {
 
     this.shell = el('div', 'hud-shell');
 
-    // Top-left non-overlapping vertical stack (status pill + telemetry/help sub-bar)
+    // Top-left non-overlapping vertical stack (status pill + telemetry/fps/help sub-bar)
     const topLeftStack = el('div', 'hud-top-left-stack');
 
     const topLeft = el('div', 'hud-pill');
@@ -170,6 +198,9 @@ export class MinimalHud {
 
     const subBar = el('div', 'hud-subbar');
     this.statusChip = el('span', 'hud-status', 'SAT 0 · NEO 0');
+    this.weatherChip = el('span', 'hud-status hud-weather-chip', 'Kp 2.3');
+    this.fpsPill = el('span', 'hud-fps-pill', '60 FPS · 16.7ms');
+    this.fpsPill.hidden = true;
     this.helpBtn = el('button', 'hud-help-toggle', '?');
     this.helpBtn.title = 'Controls help';
     this.helpBtn.ariaLabel = 'Controls help';
@@ -178,26 +209,28 @@ export class MinimalHud {
       this.helpPopover.hidden = !this.helpOpen;
       this.helpBtn.classList.toggle('active', this.helpOpen);
     });
-    subBar.append(this.statusChip, this.helpBtn);
+    subBar.append(this.statusChip, this.weatherChip, this.fpsPill, this.helpBtn);
+
+    this.tourPill = el('div', 'hud-tour-pill', '');
+    this.tourPill.hidden = true;
 
     this.helpPopover = el('div', 'hud-help-popover');
     this.helpPopover.hidden = true;
     const helpLines = [
-      'Drag — Orbit / free look',
-      'Shift / Right-drag — Horizon tilt',
-      'Wheel — Zoom across scales',
-      'WASD + Q/E — Free flight (Shift boost)',
-      '1 / 2 / 3 — Speed gear (0.25× / 1× / 4×)',
-      'L — Orbit / Horizon / Free mode',
+      'Ctrl+K / / — Spotlight Search (incl. Earth)',
+      'O — 4-Tab Options (Perf, Visual, Cam, Audio)',
+      'M — Mute / Unmute spatial audio',
+      'Drag — Orbit / look · Shift/Right-drag — Tilt',
+      'Wheel — Zoom · WASD+QE — Free flight (Shift)',
+      '1 / 2 / 3 — Speed gear · L — View mode',
       'Space — Pause · [ / ] — Time rate',
-      'Click sat — Orbit ring · Dbl-click — Fly',
-      'R — Reset to Earth · H — Toggle HUD',
+      'R — Reset to Earth · H — Cinema mode',
     ];
     for (const line of helpLines) {
       this.helpPopover.append(el('div', 'hud-help-line', line));
     }
 
-    topLeftStack.append(topLeft, subBar, this.helpPopover);
+    topLeftStack.append(topLeft, subBar, this.tourPill, this.helpPopover);
 
     // Top-right Cosmic Clock pill
     const topRight = el('div', 'hud-pill hud-top-right');
@@ -254,18 +287,36 @@ export class MinimalHud {
     this.atlasList = el('div', 'hud-atlas-list');
     this.atlasPanel.append(atlasHeader, this.atlasList);
 
-    // Bottom-center quick-jump & controls dock (zero collision with top-left stack)
+    // 4-Tab Options drawer
+    this.optionsPanel = new OptionsPanel({
+      onApplyQualityPreset: callbacks.onApplyQualityPreset,
+      onPatchPreferences: callbacks.onPatchPreferences,
+      onApplyVisualPreset: callbacks.onApplyVisualPreset,
+      onStartTour: callbacks.onStartTour,
+      onStopTour: callbacks.onStopTour,
+      onCapturePostcard: callbacks.onCapturePostcard,
+      onCopyViewLink: callbacks.onCopyViewLink,
+      onClose: () => this.setOptionsOpen(false),
+    });
+
+    // Spotlight Search modal
+    this.spotlight = new SpotlightSearchModal(
+      (item) => callbacks.onSelectSpotlightItem(item),
+      () => this.setSpotlightOpen(false),
+    );
+
+    // Bottom-center quick-jump & controls dock
     const bottomDock = el('div', 'hud-pill hud-bottom-dock');
 
     this.atlasBtn = el('button', 'hud-btn hud-btn-accent', 'Atlas');
     this.atlasBtn.title = 'Browse all mapped worlds';
-    this.atlasBtn.addEventListener('click', () => {
-      this.atlasOpen = !this.atlasOpen;
-      this.atlasPanel.hidden = !this.atlasOpen;
-      this.atlasBtn.classList.toggle('active', this.atlasOpen);
-      if (this.atlasOpen) this.renderAtlasList();
-    });
+    this.atlasBtn.addEventListener('click', () => this.setAtlasOpen(!this.atlasOpen));
     bottomDock.append(this.atlasBtn);
+
+    this.searchBtn = el('button', 'hud-btn', 'Search');
+    this.searchBtn.title = 'Spotlight Search (Ctrl+K or /)';
+    this.searchBtn.addEventListener('click', () => this.setSpotlightOpen(!this.spotlight.isOpen()));
+    bottomDock.append(this.searchBtn);
 
     for (const target of QUICK_TARGETS) {
       const btn = el('button', 'hud-btn', target.label);
@@ -317,12 +368,20 @@ export class MinimalHud {
     this.asciiValueLabel = el('span', 'hud-slider-val', '72%');
     asciiWrap.append(asciiTag, this.asciiSlider, this.asciiValueLabel);
 
+    this.audioBtn = el('button', 'hud-btn', 'Audio');
+    this.audioBtn.title = 'Toggle spatial audio (M)';
+    this.audioBtn.addEventListener('click', () => callbacks.onToggleAudio());
+
+    this.optionsBtn = el('button', 'hud-btn hud-btn-accent', 'Options');
+    this.optionsBtn.title = 'Open 4-Tab Options (O)';
+    this.optionsBtn.addEventListener('click', () => this.setOptionsOpen(!this.optionsPanel.isOpen()));
+
     const resetBtn = el('button', 'hud-btn', 'Reset');
     resetBtn.title = 'Reset camera to Earth (R)';
     resetBtn.addEventListener('click', () => callbacks.onResetCamera());
 
     const hideBtn = el('button', 'hud-btn', 'Hide');
-    hideBtn.title = 'Hide HUD (H)';
+    hideBtn.title = 'Cinema mode — Hide HUD (H)';
     hideBtn.addEventListener('click', () => callbacks.onToggleHud());
 
     bottomDock.append(
@@ -333,6 +392,8 @@ export class MinimalHud {
       sep2,
       this.presetBtn,
       asciiWrap,
+      this.audioBtn,
+      this.optionsBtn,
       resetBtn,
       hideBtn,
     );
@@ -341,13 +402,81 @@ export class MinimalHud {
     this.hiddenHint.hidden = true;
     this.hiddenHint.addEventListener('click', () => callbacks.onToggleHud());
 
-    this.shell.append(topLeftStack, topRight, this.atlasPanel, bottomDock);
-    this.root.append(this.shell, this.hiddenHint);
+    this.toastEl = el('div', 'hud-toast');
+    this.toastEl.hidden = true;
+
+    this.shell.append(
+      topLeftStack,
+      topRight,
+      this.atlasPanel,
+      this.optionsPanel.element,
+      this.spotlight.element,
+      bottomDock,
+    );
+    this.root.append(this.shell, this.hiddenHint, this.toastEl);
   }
 
   public setAtlasEntries(entries: AtlasEntry[]): void {
     this.atlasEntries = entries;
     if (this.atlasOpen) this.renderAtlasList();
+  }
+
+  public setSpotlightItems(items: SpotlightItem[]): void {
+    this.spotlight.setItems(items);
+  }
+
+  public setAtlasOpen(open: boolean): void {
+    this.atlasOpen = open;
+    this.atlasPanel.hidden = !open;
+    this.atlasBtn.classList.toggle('active', open);
+    if (open) {
+      this.setOptionsOpen(false);
+      this.setSpotlightOpen(false);
+      this.renderAtlasList();
+    }
+  }
+
+  public setOptionsOpen(open: boolean): void {
+    this.optionsPanel.setOpen(open);
+    this.optionsBtn.classList.toggle('active', open);
+    if (open) {
+      this.atlasOpen = false;
+      this.atlasPanel.hidden = true;
+      this.atlasBtn.classList.remove('active');
+      this.spotlight.setOpen(false);
+    }
+  }
+
+  public isOptionsOpen(): boolean {
+    return this.optionsPanel.isOpen();
+  }
+
+  public setSpotlightOpen(open: boolean): void {
+    this.spotlight.setOpen(open);
+    this.searchBtn.classList.toggle('active', open);
+    if (open) {
+      this.atlasOpen = false;
+      this.atlasPanel.hidden = true;
+      this.atlasBtn.classList.remove('active');
+      this.optionsPanel.setOpen(false);
+      this.optionsBtn.classList.remove('active');
+    }
+  }
+
+  public isSpotlightOpen(): boolean {
+    return this.spotlight.isOpen();
+  }
+
+  public showToast(message: string, durationMs = 2400): void {
+    this.toastEl.textContent = message;
+    this.toastEl.hidden = false;
+    if (this.toastTimerId !== null) {
+      window.clearTimeout(this.toastTimerId);
+    }
+    this.toastTimerId = window.setTimeout(() => {
+      this.toastEl.hidden = true;
+      this.toastTimerId = null;
+    }, durationMs);
   }
 
   public update(snapshot: HudSnapshot): void {
@@ -370,6 +499,7 @@ export class MinimalHud {
     this.gearBtn.textContent = GEAR_LABELS[snapshot.flightGear];
     this.satsBtn.classList.toggle('active', snapshot.showSatellites);
     this.orbitsBtn.classList.toggle('active', snapshot.showOrbits);
+    this.audioBtn.classList.toggle('active', snapshot.prefs.audio.enabled);
 
     this.clockLabel.textContent = formatUtcShort(snapshot.simDate);
     this.speedLabel.textContent = snapshot.paused ? 'PAUSED' : snapshot.timeScaleLabel;
@@ -382,18 +512,44 @@ export class MinimalHud {
     const satTag =
       snapshot.satCount > 0 ? `${snapshot.satCount} ${snapshot.satSource}` : snapshot.issStatus;
     this.statusChip.textContent = `SAT ${satTag} · NEO ${snapshot.neoCount}`;
+    this.weatherChip.textContent = `Kp ${snapshot.spaceWeather.kpIndex.toFixed(1)} · ${snapshot.spaceWeather.flareClass}`;
+    this.fpsPill.hidden = !snapshot.prefs.showFps;
+    if (snapshot.prefs.showFps) {
+      this.fpsPill.textContent = `${snapshot.perf.fps} FPS · ${snapshot.perf.frameMs.toFixed(1)}ms`;
+    }
+
+    this.tourPill.hidden = snapshot.activeTourLabel === null;
+    if (snapshot.activeTourLabel) {
+      this.tourPill.textContent = `TOUR · ${snapshot.activeTourLabel}`;
+    }
+
     this.presetBtn.textContent = PRESET_LABELS[snapshot.visualPreset];
     const pct = Math.round(snapshot.asciiIntensity * 100);
     if (document.activeElement !== this.asciiSlider) {
       this.asciiSlider.value = String(pct);
     }
     this.asciiValueLabel.textContent = `${pct}%`;
+
+    if (this.optionsPanel.isOpen()) {
+      this.optionsPanel.sync(
+        snapshot.prefs,
+        snapshot.perf,
+        snapshot.spaceWeather,
+        snapshot.activeTourLabel,
+      );
+    }
   }
 
   public setHidden(hidden: boolean): void {
     this.hidden = hidden;
     this.shell.hidden = hidden;
     this.hiddenHint.hidden = !hidden;
+    if (hidden) {
+      this.setOptionsOpen(false);
+      this.setSpotlightOpen(false);
+      this.setAtlasOpen(false);
+      this.showToast('Cinema Mode — press H or Esc to restore HUD', 2000);
+    }
   }
 
   public isHidden(): boolean {
@@ -438,9 +594,7 @@ export class MinimalHud {
       btn.append(name, kind);
       btn.addEventListener('click', () => {
         this.callbacks.onSelectTarget(entry.id);
-        this.atlasOpen = false;
-        this.atlasPanel.hidden = true;
-        this.atlasBtn.classList.remove('active');
+        this.setAtlasOpen(false);
       });
       this.atlasList.append(btn);
     }

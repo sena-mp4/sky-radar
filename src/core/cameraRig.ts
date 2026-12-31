@@ -130,6 +130,8 @@ export class CameraRig {
   private focusPos: Vec3D = { x: 0, y: 0, z: 0 };
   private focusRadiusKm: number;
   private sensitivity: number;
+  private zoomSensitivity = 1.0;
+  private dampingScale = 1.0;
   private invertY: boolean;
   private autoTilt: boolean;
   private maxDistanceKm: number;
@@ -222,11 +224,19 @@ export class CameraRig {
 
   public setPreferences(prefs: {
     sensitivity?: number;
+    zoomSensitivity?: number;
+    damping?: number;
     invertY?: boolean;
     autoTilt?: boolean;
   }): void {
     if (prefs.sensitivity !== undefined && Number.isFinite(prefs.sensitivity)) {
       this.sensitivity = clamp(prefs.sensitivity, 0.2, 3.0);
+    }
+    if (prefs.zoomSensitivity !== undefined && Number.isFinite(prefs.zoomSensitivity)) {
+      this.zoomSensitivity = clamp(prefs.zoomSensitivity, 0.2, 3.0);
+    }
+    if (prefs.damping !== undefined && Number.isFinite(prefs.damping)) {
+      this.dampingScale = clamp(prefs.damping, 0.25, 2.0);
     }
     if (prefs.invertY !== undefined) {
       this.invertY = prefs.invertY;
@@ -333,13 +343,17 @@ export class CameraRig {
     if (this.mode === 'free') {
       const dist = Math.max(20, distanceVec3(this.freePos, this.focusPos) - this.focusRadiusKm);
       const step =
-        -deltaY * computeAdaptiveFlightSpeed(dist, false) * gearMult * 0.0012 * this.sensitivity;
+        -deltaY *
+        computeAdaptiveFlightSpeed(dist, false) *
+        gearMult *
+        0.0012 *
+        this.zoomSensitivity;
       const candidate = addVec3(this.freePos, scaleVec3(this.currentForward, step));
       this.freePos = this.enforceBoundaryPosition(candidate);
       return;
     }
 
-    const rate = computeAdaptiveZoomSpeed(this.targetDistanceKm, 0.00125 * this.sensitivity);
+    const rate = computeAdaptiveZoomSpeed(this.targetDistanceKm, 0.00125 * this.zoomSensitivity);
     const scale = Math.exp(clamp(deltaY, -600, 600) * rate);
     this.targetDistanceKm = clamp(
       this.targetDistanceKm * scale,
@@ -389,6 +403,78 @@ export class CameraRig {
       elapsedSec: 0,
       durationSec: clamp(durationSec, 0.3, 6.0),
     };
+  }
+
+  /** Flies smoothly to a specific outward unit direction from target center (used by landmarks & view links). */
+  public flyToDirection(
+    targetId: string,
+    targetWorldPos: Vec3D,
+    outwardUnitDir: Vec3D,
+    altitudeKm: number,
+    radiusKm: number,
+    durationSec = 1.8,
+  ): void {
+    this.mode = 'orbit';
+    if (this.viewMode === 'free') this.viewMode = 'orbit';
+    this.focusId = targetId;
+    this.focusRadiusKm = Math.max(0.05, radiusKm);
+    this.focusPos = { ...targetWorldPos };
+
+    const safeAlt = Math.max(this.getMinAltitudeKm(), altitudeKm);
+    const targetDist = clamp(
+      this.focusRadiusKm + safeAlt,
+      this.getMinDistanceKm(),
+      this.maxDistanceKm,
+    );
+    const targetOffsetDir = normalizeVec3(outwardUnitDir, { x: 0.55, y: 0.35, z: 0.75 });
+    const endPos = addVec3(targetWorldPos, scaleVec3(targetOffsetDir, targetDist));
+    const startDist = distanceVec3(this.currentPos, targetWorldPos);
+    const mid = lerpVec3(this.currentPos, endPos, 0.5);
+    const chord = Math.max(startDist, distanceVec3(this.currentPos, endPos));
+    const lift = Math.min(chord * 0.28, Math.max(radiusKm * 2.2, targetDist * 0.65));
+    const controlPos = addVec3(mid, { x: 0, y: lift, z: 0 });
+
+    this.flyToState = {
+      targetId,
+      startPos: { ...this.currentPos },
+      controlPos,
+      targetOffsetDir,
+      targetDistanceKm: targetDist,
+      targetRadiusKm: this.focusRadiusKm,
+      elapsedSec: 0,
+      durationSec: clamp(durationSec, 0.3, 6.0),
+    };
+  }
+
+  /** Snaps immediately to focus body at exact yaw/pitch/altitude (used by shareable view links). */
+  public snapToOrbitAngles(
+    targetId: string,
+    targetWorldPos: Vec3D,
+    altitudeKm: number,
+    radiusKm: number,
+    yawRad: number,
+    pitchRad: number,
+  ): void {
+    this.cancelFlyTo();
+    this.mode = 'orbit';
+    this.viewMode = 'orbit';
+    this.focusId = targetId;
+    this.focusRadiusKm = Math.max(0.05, radiusKm);
+    this.focusPos = { ...targetWorldPos };
+    const dist = clamp(
+      this.focusRadiusKm + Math.max(this.getMinAltitudeKm(), altitudeKm),
+      this.getMinDistanceKm(),
+      this.maxDistanceKm,
+    );
+    this.orbitYaw = Number.isFinite(yawRad) ? yawRad : 0.65;
+    this.orbitPitch = clamp(Number.isFinite(pitchRad) ? pitchRad : 0.35, -MAX_PITCH_RAD, MAX_PITCH_RAD);
+    this.orbitDistanceKm = dist;
+    this.targetYaw = this.orbitYaw;
+    this.targetPitch = this.orbitPitch;
+    this.targetDistanceKm = dist;
+    this.orbitTilt = 0;
+    this.targetTilt = 0;
+    this.syncOrbitPose(targetWorldPos);
   }
 
   /** Snaps immediately to focus body (used for reset / initial frame). */
@@ -565,8 +651,8 @@ export class CameraRig {
   }
 
   private stepOrbit(dt: number, focusWorldPos: Vec3D): void {
-    const smooth = 1 - Math.exp(-9.5 * dt);
-    const zoomSmooth = 1 - Math.exp(-10.5 * dt);
+    const smooth = 1 - Math.exp(-9.5 * this.dampingScale * dt);
+    const zoomSmooth = 1 - Math.exp(-10.5 * this.dampingScale * dt);
 
     this.orbitYaw += (this.targetYaw - this.orbitYaw) * smooth;
     this.orbitPitch += (this.targetPitch - this.orbitPitch) * smooth;

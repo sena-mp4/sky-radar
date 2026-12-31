@@ -21,7 +21,7 @@ import {
   NEBULA_DEFS,
   type CelestialRegistry,
 } from '../../core/celestialRegistry';
-import type { LayerPreferences, QualityProfile, VisualPreset } from '../../core/preferences';
+import type { AppPreferences, LayerPreferences, QualityProfile, VisualPreset } from '../../core/preferences';
 import {
   GALAXY_BASE_KM,
   GALAXY_RADIUS_LY,
@@ -102,6 +102,8 @@ const STAR_FRAG = /* glsl */ `
 #include <logdepthbuf_pars_fragment>
 
 uniform float uOpacity;
+uniform float uFlareEnabled;
+uniform float uBrightness;
 varying vec3 vColor;
 varying float vTwinkle;
 varying float vHdr;
@@ -116,9 +118,9 @@ void main() {
   float core = exp(-r * r * 24.0);
   float halo = exp(-r * r * 4.5) * 0.34;
 
-  // Delicate 4-point diffraction cross-flares on bright stars
+  // Delicate 4-point diffraction cross-flares on bright stars (toggleable live)
   float flare = 0.0;
-  if (vFlare > 0.15) {
+  if (uFlareEnabled > 0.5 && vFlare > 0.15) {
     float spikeH = exp(-abs(p.y) * 42.0) * exp(-abs(p.x) * 4.2);
     float spikeV = exp(-abs(p.x) * 42.0) * exp(-abs(p.y) * 4.2);
     flare = (spikeH + spikeV) * vFlare * 0.72;
@@ -128,7 +130,7 @@ void main() {
   float alpha = intensity * uOpacity * vTwinkle;
   if (alpha < 0.015) discard;
 
-  vec3 colOut = vColor * vHdr * (0.45 + 0.95 * core + 0.55 * flare);
+  vec3 colOut = vColor * vHdr * uBrightness * (0.45 + 0.95 * core + 0.55 * flare);
   gl_FragColor = vec4(colOut, alpha);
   #include <logdepthbuf_fragment>
 }
@@ -400,10 +402,18 @@ export class GalaxyLayer implements UniverseSceneLayer {
 
   private starMaterial: THREE.ShaderMaterial | null = null;
   private procStarMaterial: THREE.ShaderMaterial | null = null;
+  private milkyWayGeo: THREE.BufferGeometry | null = null;
+  private milkyWayTotalCount = 0;
+  private dustLaneGeo: THREE.BufferGeometry | null = null;
+  private dustLaneTotalCount = 0;
   private milkyWayMaterial: THREE.ShaderMaterial | null = null;
   private dustLaneMaterial: THREE.ShaderMaterial | null = null;
   private skyBandMaterial: THREE.ShaderMaterial | null = null;
   private layerPrefs: LayerPreferences;
+  private nebulaeEnabled = true;
+  private starFlaresEnabled = true;
+  private starBrightness = 1.0;
+  private milkyWayDensity = 0.75;
   private pickables: PickableEntry[] = [];
   private disposed = false;
 
@@ -439,7 +449,36 @@ export class GalaxyLayer implements UniverseSceneLayer {
     this.starGroup.visible = layers.stars;
     this.galaxyGroup.visible = layers.milkyWay;
     this.skyBandGroup.visible = layers.milkyWay;
-    this.nebulaGroup.visible = layers.milkyWay || layers.stars;
+    this.nebulaGroup.visible = (layers.milkyWay || layers.stars) && this.nebulaeEnabled;
+  }
+
+  public setGraphicsPreferences(prefs: AppPreferences): void {
+    this.nebulaeEnabled = prefs.nebulaeEnabled;
+    this.starFlaresEnabled = prefs.starFlaresEnabled;
+    this.starBrightness = prefs.starBrightness;
+    this.milkyWayDensity = Math.max(0.15, Math.min(1.0, prefs.milkyWayDensity));
+
+    this.blackHole.setMaxSteps(prefs.blackHoleSteps);
+    this.setLayers(prefs.layers);
+
+    if (this.milkyWayGeo && this.milkyWayTotalCount > 0) {
+      this.milkyWayGeo.setDrawRange(0, Math.max(100, Math.floor(this.milkyWayTotalCount * this.milkyWayDensity)));
+    }
+    if (this.dustLaneGeo && this.dustLaneTotalCount > 0) {
+      this.dustLaneGeo.setDrawRange(0, Math.max(20, Math.floor(this.dustLaneTotalCount * this.milkyWayDensity)));
+    }
+
+    const flareVal = this.starFlaresEnabled ? 1.0 : 0.0;
+    const applyStarUniforms = (mat: THREE.ShaderMaterial | null): void => {
+      if (!mat) return;
+      if (mat.uniforms.uFlareEnabled) mat.uniforms.uFlareEnabled.value = flareVal;
+      if (mat.uniforms.uBrightness) mat.uniforms.uBrightness.value = this.starBrightness;
+    };
+    applyStarUniforms(this.starMaterial);
+    applyStarUniforms(this.procStarMaterial);
+    for (const neb of this.nebulaEntries) {
+      applyStarUniforms(neb.starMat);
+    }
   }
 
   public setVisualPreferences(_preset: VisualPreset, _asciiIntensity: number): void {
@@ -606,6 +645,8 @@ export class GalaxyLayer implements UniverseSceneLayer {
         uTime: { value: 0 },
         uPixelRatio: { value: 1 },
         uOpacity: { value: 0.72 },
+        uFlareEnabled: { value: this.starFlaresEnabled ? 1.0 : 0.0 },
+        uBrightness: { value: this.starBrightness },
       },
       vertexShader: STAR_VERT,
       fragmentShader: STAR_FRAG,
@@ -681,6 +722,8 @@ export class GalaxyLayer implements UniverseSceneLayer {
           uTime: { value: 0 },
           uPixelRatio: { value: 1 },
           uOpacity: { value: 0.92 },
+          uFlareEnabled: { value: this.starFlaresEnabled ? 1.0 : 0.0 },
+          uBrightness: { value: this.starBrightness },
         },
         vertexShader: STAR_VERT,
         fragmentShader: STAR_FRAG,
@@ -835,6 +878,9 @@ export class GalaxyLayer implements UniverseSceneLayer {
       blending: THREE.AdditiveBlending,
     });
 
+    this.milkyWayGeo = geo;
+    this.milkyWayTotalCount = totalStars;
+    geo.setDrawRange(0, Math.floor(totalStars * this.milkyWayDensity));
     this.milkyWayMaterial = mat;
     const pts = new THREE.Points(geo, mat);
     pts.frustumCulled = false;
@@ -885,6 +931,9 @@ export class GalaxyLayer implements UniverseSceneLayer {
       depthTest: true,
       blending: THREE.NormalBlending,
     });
+    this.dustLaneGeo = dGeo;
+    this.dustLaneTotalCount = dustCount;
+    dGeo.setDrawRange(0, Math.floor(dustCount * this.milkyWayDensity));
     this.dustLaneMaterial = dMat;
     const dustPts = new THREE.Points(dGeo, dMat);
     dustPts.frustumCulled = false;
@@ -973,7 +1022,13 @@ export class GalaxyLayer implements UniverseSceneLayer {
         gGeo.setAttribute('aHdr', new THREE.BufferAttribute(mHdr, 1));
         gGeo.setAttribute('aFlare', new THREE.BufferAttribute(mFlare, 1));
         const gMat = new THREE.ShaderMaterial({
-          uniforms: { uTime: { value: 0 }, uPixelRatio: { value: 1 }, uOpacity: { value: 0.9 } },
+          uniforms: {
+            uTime: { value: 0 },
+            uPixelRatio: { value: 1 },
+            uOpacity: { value: 0.9 },
+            uFlareEnabled: { value: this.starFlaresEnabled ? 1.0 : 0.0 },
+            uBrightness: { value: this.starBrightness },
+          },
           vertexShader: STAR_VERT,
           fragmentShader: STAR_FRAG,
           vertexColors: true,
@@ -1044,7 +1099,13 @@ export class GalaxyLayer implements UniverseSceneLayer {
         sGeo.setAttribute('aHdr', new THREE.BufferAttribute(cHdr, 1));
         sGeo.setAttribute('aFlare', new THREE.BufferAttribute(cFlare, 1));
         const sMat = new THREE.ShaderMaterial({
-          uniforms: { uTime: { value: 0 }, uPixelRatio: { value: 1 }, uOpacity: { value: 0.9 } },
+          uniforms: {
+            uTime: { value: 0 },
+            uPixelRatio: { value: 1 },
+            uOpacity: { value: 0.9 },
+            uFlareEnabled: { value: this.starFlaresEnabled ? 1.0 : 0.0 },
+            uBrightness: { value: this.starBrightness },
+          },
           vertexShader: STAR_VERT,
           fragmentShader: STAR_FRAG,
           vertexColors: true,
@@ -1171,7 +1232,13 @@ export class GalaxyLayer implements UniverseSceneLayer {
       sGeo.setAttribute('aHdr', new THREE.BufferAttribute(sHdr, 1));
       sGeo.setAttribute('aFlare', new THREE.BufferAttribute(sFlare, 1));
       const sMat = new THREE.ShaderMaterial({
-        uniforms: { uTime: { value: 0 }, uPixelRatio: { value: 1 }, uOpacity: { value: 0.82 } },
+        uniforms: {
+          uTime: { value: 0 },
+          uPixelRatio: { value: 1 },
+          uOpacity: { value: 0.82 },
+          uFlareEnabled: { value: this.starFlaresEnabled ? 1.0 : 0.0 },
+          uBrightness: { value: this.starBrightness },
+        },
         vertexShader: STAR_VERT,
         fragmentShader: STAR_FRAG,
         vertexColors: true,

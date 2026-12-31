@@ -125,10 +125,16 @@ describe('asteroidMath & NASA-Punk compliance', () => {
     expect(cssContent).toContain('#sky-canvas');
     expect(cssContent).toContain('.hud-pill');
 
-    const hudContent = fs.readFileSync(path.resolve('src/ui/minimalHud.ts'), 'utf8');
-    expect(hudContent).not.toMatch(/\sstyle="/i);
-    expect(hudContent).not.toMatch(/\.innerHTML\s*=/i);
-    expect(hudContent).not.toMatch(/\beval\s*\(/);
+    const uiFiles = fs
+      .readdirSync(path.resolve('src/ui'))
+      .filter((f) => f.endsWith('.ts'));
+    expect(uiFiles.length).toBeGreaterThanOrEqual(3);
+    for (const file of uiFiles) {
+      const uiContent = fs.readFileSync(path.resolve('src/ui', file), 'utf8');
+      expect(uiContent, file).not.toMatch(/\sstyle="/i);
+      expect(uiContent, file).not.toMatch(/\.innerHTML\s*=/i);
+      expect(uiContent, file).not.toMatch(/\beval\s*\(/);
+    }
 
     const viteContent = fs.readFileSync(path.resolve('vite.config.ts'), 'utf8');
     expect(viteContent).toContain('https://fonts.googleapis.com');

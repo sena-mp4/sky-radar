@@ -21,12 +21,14 @@ export interface BlackHoleOptions {
   kind: 'supermassive' | 'stellar';
   eventHorizonRadiusKm: number;
   tiltEuler?: readonly [number, number, number];
+  maxSteps?: number;
 }
 
 export interface BlackHoleHandle {
   readonly group: THREE.Group;
   readonly pickMesh: THREE.Mesh;
   update(elapsedSec: number, relPosToCamera: { x: number; y: number; z: number }): void;
+  setMaxSteps(steps: number): void;
   dispose(): void;
 }
 
@@ -57,6 +59,7 @@ uniform vec3 uMidColor;
 uniform vec3 uCoolColor;
 uniform vec3 uEinsteinColor;
 uniform float uGlowGain;
+uniform int uMaxSteps;
 
 varying vec3 vLocalPos;
 
@@ -150,9 +153,10 @@ void main() {
   float minR = rCam;
   float diskHits = 0.0;
 
-  // Exact Schwarzschild null-geodesic raymarching (adaptive step near photon sphere r=1.5)
-  const int MAX_STEPS = 76;
-  for (int i = 0; i < MAX_STEPS; i++) {
+  // Exact Schwarzschild null-geodesic raymarching (adaptive step count via live uMaxSteps)
+  float stepBudgetScale = mix(1.95, 1.0, clamp((float(uMaxSteps) - 16.0) / 60.0, 0.0, 1.0));
+  for (int i = 0; i < 76; i++) {
+    if (i >= uMaxSteps) break;
     float r = length(pos);
     minR = min(minR, r);
 
@@ -165,9 +169,9 @@ void main() {
     }
 
     // Tight step near photon sphere & equatorial plane for razor-sharp Gargantua arches
-    float stepBase = max(0.085, (r - 0.85) * 0.145);
+    float stepBase = max(0.085, (r - 0.85) * 0.145) * stepBudgetScale;
     float diskProx = abs(pos.y);
-    float dt = min(stepBase, max(0.08, diskProx * 0.52 + 0.04));
+    float dt = min(stepBase, max(0.08, diskProx * 0.52 + 0.04) * stepBudgetScale);
 
     vec3 prevPos = pos;
     float invR5 = 1.0 / max(0.05, r * r * r * r * r);
@@ -261,7 +265,7 @@ void main() {
 `;
 
 export function createBlackHoleObject(options: BlackHoleOptions): BlackHoleHandle {
-  const { kind, eventHorizonRadiusKm, tiltEuler = [0.24, 0.30, -0.14] } = options;
+  const { kind, eventHorizonRadiusKm, tiltEuler = [0.24, 0.30, -0.14], maxSteps = 48 } = options;
   const group = new THREE.Group();
   group.rotation.set(tiltEuler[0], tiltEuler[1], tiltEuler[2]);
 
@@ -309,6 +313,7 @@ export function createBlackHoleObject(options: BlackHoleOptions): BlackHoleHandl
           : new THREE.Color(1.45, 1.18, 0.86),
       },
       uGlowGain: { value: isStellar ? 1.12 : 1.05 },
+      uMaxSteps: { value: Math.max(16, Math.min(76, Math.round(maxSteps))) },
     },
     vertexShader: BH_VERT,
     fragmentShader: BH_FRAG,
@@ -381,6 +386,9 @@ export function createBlackHoleObject(options: BlackHoleOptions): BlackHoleHandl
       for (const jm of jetMaterials) {
         jm.uniforms.uTime.value = elapsedSec;
       }
+    },
+    setMaxSteps(steps: number): void {
+      bhMat.uniforms.uMaxSteps.value = Math.max(16, Math.min(76, Math.round(steps)));
     },
     dispose(): void {
       for (const d of disposables) d.dispose();

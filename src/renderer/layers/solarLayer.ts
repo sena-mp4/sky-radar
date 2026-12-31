@@ -27,7 +27,8 @@ import {
   EARTH_CLOUD_RADIUS_SCALE,
   computeAtmosphericDiveMix,
 } from '../../core/earthTiles';
-import type { LayerPreferences, VisualPreset } from '../../core/preferences';
+import type { AppPreferences, LayerPreferences, VisualPreset } from '../../core/preferences';
+import { FALLBACK_SPACE_WEATHER, type SpaceWeatherState } from '../../core/spaceWeather';
 import { EARTH_RADIUS_KM, KM_PER_AU, worldToCameraRelative } from '../../core/universeScale';
 import {
   createAsciiRingMaterial,
@@ -311,6 +312,68 @@ void main() {
 }
 `;
 
+const AURORA_VERT = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_vertex>
+varying vec2 vUv;
+varying vec3 vWorldNormal;
+void main() {
+  vUv = uv;
+  vWorldNormal = normalize(mat3(modelMatrix) * normal);
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  #include <logdepthbuf_vertex>
+}
+`;
+
+const AURORA_FRAG = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_fragment>
+
+uniform float uTime;
+uniform float uIntensity;
+uniform float uOpacity;
+uniform vec3 uBaseColor;
+uniform vec3 uTopColor;
+uniform vec3 uSunDir;
+
+varying vec2 vUv;
+varying vec3 vWorldNormal;
+
+float hash21(vec2 p) {
+  p = fract(p * vec2(127.1, 311.7));
+  p += dot(p, p + 34.23);
+  return fract(p.x * p.y);
+}
+float noise2(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
+    mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
+    f.y
+  );
+}
+
+void main() {
+  if (uOpacity <= 0.01) discard;
+  float lon = vUv.x * 6.283185;
+  float h = vUv.y;
+  float speed = 0.28 + uIntensity * 0.85;
+  float n1 = noise2(vec2(lon * 3.8 + uTime * speed, h * 1.4));
+  float n2 = noise2(vec2(lon * 9.5 - uTime * speed * 1.25, h * 2.2));
+  float curtain = pow(smoothstep(0.28, 0.92, n1 * 0.58 + n2 * 0.42), 1.45);
+  float vertical = smoothstep(0.0, 0.22, h) * pow(1.0 - h, 1.4);
+  // Brighter across polar nightside while remaining faintly luminous across sunlit ovals
+  float nightBoost = mix(1.0, 0.42, smoothstep(-0.25, 0.35, dot(normalize(vWorldNormal), uSunDir)));
+  vec3 col = mix(uBaseColor, uTopColor, smoothstep(0.25, 0.95, h));
+  float alpha = curtain * vertical * uIntensity * uOpacity * nightBoost;
+  if (alpha < 0.015) discard;
+  gl_FragColor = vec4(col * (0.95 + 1.25 * uIntensity) * alpha, alpha);
+  #include <logdepthbuf_fragment>
+}
+`;
+
 function createBeaconTexture(): THREE.CanvasTexture {
   const size = 64;
   const canvas = document.createElement('canvas');
@@ -373,6 +436,11 @@ export class SolarLayer implements UniverseSceneLayer {
   private readonly pulsarJetShaders: THREE.ShaderMaterial[] = [];
   private readonly blackHoles = new Map<string, BlackHoleHandle>();
   private readonly atmosphereHandles: Array<{ mesh: THREE.Mesh; handle: AtmosphereHandle }> = [];
+  private readonly auroraHandles: Array<{
+    hostId: string;
+    group: THREE.Group;
+    mats: THREE.ShaderMaterial[];
+  }> = [];
   private readonly orbitGroup = new THREE.Group();
   private readonly planetOrbitMats: THREE.LineBasicMaterial[] = [];
   private readonly dwarfOrbitMats: THREE.LineBasicMaterial[] = [];
@@ -393,6 +461,10 @@ export class SolarLayer implements UniverseSceneLayer {
   private preset: VisualPreset;
   private asciiIntensity: number;
   private layerPrefs: LayerPreferences;
+  private atmosphereEnabled = true;
+  private aurorasEnabled = true;
+  private spaceWeatherEnabled = true;
+  private spaceWeather: SpaceWeatherState = FALLBACK_SPACE_WEATHER;
   private pickables: PickableEntry[] = [];
   private asteroidSignature = '';
   private externalSatellitesActive = false;
@@ -433,9 +505,31 @@ export class SolarLayer implements UniverseSceneLayer {
       entry.group.visible = layers.orbits;
     }
     this.asteroidGroup.visible = layers.asteroids;
+    const atmoVis = layers.atmosphere && this.atmosphereEnabled;
     for (const { mesh } of this.atmosphereHandles) {
-      mesh.visible = layers.atmosphere;
+      mesh.visible = atmoVis;
     }
+    if (this.earthCloudsMesh) {
+      this.earthCloudsMesh.visible = atmoVis;
+    }
+  }
+
+  public setGraphicsPreferences(prefs: AppPreferences): void {
+    this.atmosphereEnabled = prefs.atmosphereEnabled;
+    this.aurorasEnabled = prefs.aurorasEnabled;
+    this.spaceWeatherEnabled = prefs.spaceWeatherEnabled;
+    for (const bh of this.blackHoles.values()) {
+      bh.setMaxSteps(prefs.blackHoleSteps);
+    }
+    this.setLayers(prefs.layers);
+    this.setVisualPreferences(prefs.visualPreset, prefs.asciiIntensity);
+    for (const au of this.auroraHandles) {
+      au.group.visible = this.aurorasEnabled;
+    }
+  }
+
+  public setSpaceWeather(state: SpaceWeatherState): void {
+    this.spaceWeather = state;
   }
 
   public setExternalSatellitesActive(active: boolean): void {
@@ -516,11 +610,18 @@ export class SolarLayer implements UniverseSceneLayer {
       for (const m of entry.mats) m.opacity = moonAlpha;
     }
 
+    const flareAct = this.spaceWeatherEnabled ? this.spaceWeather.flareActivity : 0.22;
     for (const mat of this.starShaders) {
-      mat.uniforms.uTime.value = ctx.elapsedSec;
+      mat.uniforms.uTime.value = ctx.elapsedSec * (1.0 + flareAct * 0.45);
     }
-    for (const mat of this.coronaShaders) {
-      mat.uniforms.uTime.value = ctx.elapsedSec;
+    for (let i = 0; i < this.coronaShaders.length; i++) {
+      const mat = this.coronaShaders[i];
+      mat.uniforms.uTime.value = ctx.elapsedSec * (1.0 + flareAct * 0.85);
+      // Modulate first pair (Sun) slightly more dramatically by live GOES X-ray flare activity
+      if (i < 2) {
+        const baseGain = i === 0 ? 0.72 : 0.36;
+        mat.uniforms.uGain.value = baseGain * (0.85 + flareAct * 0.55);
+      }
     }
     for (const mat of this.pulsarJetShaders) {
       mat.uniforms.uTime.value = ctx.elapsedSec;
@@ -586,7 +687,8 @@ export class SolarLayer implements UniverseSceneLayer {
         }
         if (this.earthCloudsMesh && this.earthCloudsAscii) {
           this.earthCloudsMesh.rotation.y = simHours * 0.014;
-          this.earthCloudsMesh.visible = dive.cloudOpacity > 0.01;
+          this.earthCloudsMesh.visible =
+            this.atmosphereEnabled && this.layerPrefs.atmosphere && dive.cloudOpacity > 0.01;
           this.earthCloudsAscii.uniforms.uSunDir.value.copy(this.tmpVec);
           this.earthCloudsAscii.uniforms.uTime.value = ctx.elapsedSec;
           this.earthCloudsAscii.uniforms.uOpacity.value = 0.26 * dive.cloudOpacity;
@@ -650,6 +752,25 @@ export class SolarLayer implements UniverseSceneLayer {
       );
       if (this.tmpVec.lengthSq() > 1e-6) {
         handle.uniforms.uSunDir.value.copy(this.tmpVec.normalize());
+      }
+    }
+
+    const auroraInt = this.spaceWeatherEnabled ? this.spaceWeather.auroraIntensity : 0.34;
+    for (const au of this.auroraHandles) {
+      au.group.visible = this.aurorasEnabled;
+      if (!this.aurorasEnabled) continue;
+      const parent = au.group.parent;
+      if (!parent) continue;
+      this.tmpVec.set(
+        sunRel.x - parent.position.x,
+        sunRel.y - parent.position.y,
+        sunRel.z - parent.position.z,
+      );
+      if (this.tmpVec.lengthSq() > 1e-6) this.tmpVec.normalize();
+      for (const mat of au.mats) {
+        mat.uniforms.uTime.value = ctx.elapsedSec;
+        mat.uniforms.uIntensity.value = auroraInt;
+        mat.uniforms.uSunDir.value.copy(this.tmpVec);
       }
     }
 
@@ -912,6 +1033,13 @@ export class SolarLayer implements UniverseSceneLayer {
         this.earthCloudsMesh = clouds;
         this.earthCloudsAscii = cloudAscii;
         this.disposables.push(cloudAscii.material);
+
+        // North & South shimmering polar aurora curtains driven by NOAA Kp index
+        this.attachAuroraCurtains(mesh, 'earth', 0.34, 0.94, 0.14, '#3dffaa', '#9b6bff', 0.85);
+      }
+
+      if (def.id === 'jupiter') {
+        this.attachAuroraCurtains(mesh, 'jupiter', 0.28, 0.96, 0.11, '#58c8ff', '#a87dff', 0.55);
       }
 
       if (def.id === 'saturn') {
@@ -1008,6 +1136,52 @@ export class SolarLayer implements UniverseSceneLayer {
     }
 
     this.rebuildPickables();
+  }
+
+  private attachAuroraCurtains(
+    hostMesh: THREE.Mesh,
+    hostId: string,
+    ovalRadius: number,
+    poleY: number,
+    height: number,
+    baseHex: string,
+    topHex: string,
+    opacity: number,
+  ): void {
+    const auGroup = new THREE.Group();
+    const cylGeo = new THREE.CylinderGeometry(ovalRadius * 1.12, ovalRadius, height, 64, 1, true);
+    const mats: THREE.ShaderMaterial[] = [];
+
+    for (const sign of [1, -1] as const) {
+      const mat = new THREE.ShaderMaterial({
+        uniforms: {
+          uTime: { value: 0 },
+          uIntensity: { value: this.spaceWeather.auroraIntensity },
+          uOpacity: { value: opacity },
+          uBaseColor: { value: new THREE.Color(baseHex) },
+          uTopColor: { value: new THREE.Color(topHex) },
+          uSunDir: { value: new THREE.Vector3(1, 0, 0) },
+        },
+        vertexShader: AURORA_VERT,
+        fragmentShader: AURORA_FRAG,
+        transparent: true,
+        depthWrite: false,
+        depthTest: true,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+      });
+      const curtain = new THREE.Mesh(cylGeo, mat);
+      curtain.position.set(0, sign * poleY, 0);
+      if (sign < 0) curtain.rotation.x = Math.PI;
+      curtain.renderOrder = 3;
+      auGroup.add(curtain);
+      mats.push(mat);
+      this.disposables.push(mat);
+    }
+
+    this.disposables.push(cylGeo);
+    hostMesh.add(auGroup);
+    this.auroraHandles.push({ hostId, group: auGroup, mats });
   }
 
   private addBeacon(def: CelestialBodyState['def']): void {

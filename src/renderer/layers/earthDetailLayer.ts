@@ -29,7 +29,7 @@ import {
   type TileCoord,
 } from '../../core/earthTiles';
 import { EARTH_AXIAL_TILT_RAD, getEarthRotationYRad } from '../../core/orbitalPropagation';
-import type { LayerPreferences, VisualPreset } from '../../core/preferences';
+import type { AppPreferences, LayerPreferences, VisualPreset } from '../../core/preferences';
 import { EARTH_RADIUS_KM, worldToCameraRelative } from '../../core/universeScale';
 import { getPresetAsciiTuning } from '../ascii/asciiSurfaceMaterial';
 import {
@@ -155,6 +155,7 @@ export class EarthDetailLayer implements UniverseSceneLayer {
 
   private preset: VisualPreset;
   private asciiIntensity: number;
+  private tilesEnabled = true;
   private isMobile: boolean;
   private patchSegments: number;
   private activeLoads = 0;
@@ -210,12 +211,24 @@ export class EarthDetailLayer implements UniverseSceneLayer {
     }
   }
 
+  public setGraphicsPreferences(prefs: AppPreferences): void {
+    this.tilesEnabled = prefs.earthTilesEnabled;
+    if (!this.tilesEnabled) {
+      this.group.visible = false;
+    }
+    this.setVisualPreferences(prefs.visualPreset, prefs.asciiIntensity);
+  }
+
   public getPickables(): PickableEntry[] {
     // SolarLayer owns the Earth pickable entry cleanly to avoid duplicates
     return [];
   }
 
   public update(ctx: SceneFrameContext): void {
+    if (!this.tilesEnabled) {
+      this.group.visible = false;
+      return;
+    }
     const earth = this.registry.getBody('earth');
     if (!earth) {
       this.group.visible = false;

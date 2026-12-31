@@ -2,11 +2,14 @@
  * Lean Floating-Origin WebGL engine (sole owner of Three.js renderer, camera, and picking).
  * Keeps the Three.js PerspectiveCamera pinned at (0, 0, 0) while universe content shifts
  * in Float64 camera-relative coordinates to eliminate precision jitter across all scales.
+ * Tracks smoothed FPS / frame-time and captures clean PNG postcards without forcing
+ * `preserveDrawingBuffer: true` every frame.
  */
 
 import * as THREE from 'three';
 import type { CameraPose } from '../core/cameraRig';
-import type { QualityProfile, VisualPreset } from '../core/preferences';
+import type { AppPreferences, QualityProfile, VisualPreset } from '../core/preferences';
+import type { SpaceWeatherState } from '../core/spaceWeather';
 import type { ScaleWeights, Vec3D } from '../core/universeScale';
 import { worldToCameraRelative } from '../core/universeScale';
 import { PostFxPipeline } from './postFx';
@@ -29,12 +32,15 @@ export interface SceneFrameContext {
   dpr?: number;
   viewportWidth?: number;
   viewportHeight?: number;
+  cameraSpeedKms?: number;
 }
 
 export interface UniverseSceneLayer {
   readonly group: THREE.Group;
   update(ctx: SceneFrameContext): void;
   getPickables(): PickableEntry[];
+  setGraphicsPreferences?(prefs: AppPreferences): void;
+  setSpaceWeather?(state: SpaceWeatherState): void;
   dispose(): void;
 }
 
@@ -43,6 +49,11 @@ export interface PickResult {
   name: string;
   source: 'mesh' | 'screen-fallback';
   distancePx: number;
+}
+
+export interface EnginePerfStats {
+  fps: number;
+  frameMs: number;
 }
 
 const VOID_CLEAR_COLOR = 0x030508;
@@ -70,18 +81,28 @@ export class UniverseEngine {
   private disposed = false;
   private width = 1;
   private height = 1;
+  private maxDpr = 1.5;
+  private renderScale = 0.9;
+  private lastCtx: SceneFrameContext | null = null;
+  private smoothedFrameMs = 16.67;
 
   constructor(
     canvas: HTMLCanvasElement,
-    maxDpr = 2.0,
+    maxDpr = 1.5,
     options?: {
       quality?: QualityProfile;
       bloomStrength?: number;
+      bloomEnabled?: boolean;
       visualPreset?: VisualPreset;
       asciiIntensity?: number;
+      asciiCellScale?: number;
+      renderScale?: number;
     },
   ) {
     this.canvas = canvas;
+    this.maxDpr = Math.max(0.5, Math.min(2.0, maxDpr));
+    this.renderScale = Math.max(0.5, Math.min(1.0, options?.renderScale ?? 1.0));
+
     this.renderer = new THREE.WebGLRenderer({
       canvas,
       antialias: true,
@@ -93,7 +114,7 @@ export class UniverseEngine {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
+    this.applyPixelRatio();
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(VOID_CLEAR_COLOR);
@@ -109,6 +130,8 @@ export class UniverseEngine {
       options?.bloomStrength ?? 0.65,
       options?.visualPreset ?? 'dark-ascii-rpg',
       options?.asciiIntensity ?? 0.72,
+      options?.bloomEnabled ?? true,
+      options?.asciiCellScale ?? 1.0,
     );
 
     this.handleResize();
@@ -136,8 +159,20 @@ export class UniverseEngine {
     this.scene.add(layer.group);
   }
 
+  public getPerfStats(): EnginePerfStats {
+    const ms = Math.max(0.5, this.smoothedFrameMs);
+    return {
+      fps: Math.min(240, Math.round(1000 / ms)),
+      frameMs: Number(ms.toFixed(1)),
+    };
+  }
+
   public renderFrame(ctx: SceneFrameContext): void {
     if (this.disposed) return;
+    this.lastCtx = ctx;
+
+    const rawMs = Math.max(1, ctx.dtSec * 1000);
+    this.smoothedFrameMs = this.smoothedFrameMs * 0.88 + rawMs * 0.12;
 
     // Pin camera strictly at (0,0,0) — Floating Origin removes Float32 vertex jitter
     this.camera.position.set(0, 0, 0);
@@ -162,10 +197,19 @@ export class UniverseEngine {
     this.postFx.render(this.scene, this.camera, ctx.dtSec);
   }
 
-  /**
-   * 3D Picking via THREE.Raycaster on actual meshes, with a generous screen-space
-   * angular fallback so distant planets and asteroids stay effortlessly clickable.
-   */
+  /** Renders a crisp synchronous frame and returns a PNG data URL with zero HUD clutter. */
+  public capturePostcardDataUrl(): string | null {
+    if (this.disposed) return null;
+    if (this.lastCtx) {
+      this.postFx.render(this.scene, this.camera, 0);
+    }
+    try {
+      return this.canvas.toDataURL('image/png');
+    } catch {
+      return null;
+    }
+  }
+
   public pickAtClient(clientX: number, clientY: number, cameraWorldPos: Vec3D): PickResult | null {
     const rect = this.canvas.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return null;
@@ -180,7 +224,6 @@ export class UniverseEngine {
       pickables.push(...layer.getPickables());
     }
 
-    // 1. Direct mesh raycast against visible pickable meshes
     const objects = pickables.map((p) => p.object).filter((obj) => obj.visible);
     if (objects.length > 0) {
       const hits = this.raycaster.intersectObjects(objects, false);
@@ -198,12 +241,10 @@ export class UniverseEngine {
       }
     }
 
-    // 2. Screen-space fallback for tiny distant planets, moons, ISS, and NEOs
     let best: PickResult | null = null;
     for (const entry of pickables) {
       const rel = worldToCameraRelative(entry.getWorldPos(), cameraWorldPos);
       this.projVec.set(rel.x, rel.y, rel.z);
-      // Skip points behind camera
       const forwardDot =
         rel.x * -this.vecBack.x +
         rel.y * -this.vecBack.y +
@@ -233,8 +274,9 @@ export class UniverseEngine {
 
   public setMaxDpr(maxDpr: number): void {
     if (this.disposed) return;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
-    this.handleResize();
+    this.maxDpr = Math.max(0.5, Math.min(2.0, maxDpr));
+    this.applyPixelRatio();
+    this.postFx.setSize(this.width, this.height);
   }
 
   public setBloomStrength(strength: number): void {
@@ -242,16 +284,36 @@ export class UniverseEngine {
     this.postFx.setBloomStrength(strength);
   }
 
-  public setVisualPreferences(preset: VisualPreset, asciiIntensity: number): void {
+  public setVisualPreferences(preset: VisualPreset, asciiIntensity: number, cellScale?: number): void {
     if (this.disposed) return;
-    this.postFx.setAsciiPreferences(preset, asciiIntensity);
+    this.postFx.setAsciiPreferences(preset, asciiIntensity, cellScale);
   }
 
   public setQuality(quality: QualityProfile): void {
     if (this.disposed) return;
-    const maxDpr = quality === 'ultra' ? 2.0 : quality === 'high' ? 1.5 : 1.25;
-    this.setMaxDpr(maxDpr);
+    this.maxDpr = quality === 'ultra' ? 2.0 : quality === 'high' ? 1.5 : 1.0;
+    this.applyPixelRatio();
     this.postFx.setQuality(quality);
+    this.postFx.setSize(this.width, this.height);
+  }
+
+  public setGraphicsPreferences(prefs: AppPreferences): void {
+    if (this.disposed) return;
+    this.maxDpr = prefs.maxDpr;
+    this.renderScale = Math.max(0.5, Math.min(1.0, prefs.renderScale));
+    this.applyPixelRatio();
+    this.postFx.setGraphicsPreferences(prefs);
+    this.postFx.setSize(this.width, this.height);
+    for (const layer of this.layers) {
+      layer.setGraphicsPreferences?.(prefs);
+    }
+  }
+
+  public setSpaceWeather(state: SpaceWeatherState): void {
+    if (this.disposed) return;
+    for (const layer of this.layers) {
+      layer.setSpaceWeather?.(state);
+    }
   }
 
   public dispose(): void {
@@ -267,6 +329,11 @@ export class UniverseEngine {
     this.layers = [];
     this.postFx.dispose();
     this.renderer.dispose();
+  }
+
+  private applyPixelRatio(): void {
+    const baseDpr = Math.min(window.devicePixelRatio || 1, this.maxDpr);
+    this.renderer.setPixelRatio(Math.max(0.5, baseDpr * this.renderScale));
   }
 
   private handleResize = (): void => {
