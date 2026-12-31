@@ -21,6 +21,7 @@ import {
   galacticLyToWorldKm,
   worldToCameraRelative,
 } from '../../core/universeScale';
+import { NOCTURNAL_NEBULA_PALETTES } from '../ascii/celestialPalette';
 import type { PickableEntry, SceneFrameContext, UniverseSceneLayer } from '../universeEngine';
 
 type StarRecord = [number, number, number, number, string?];
@@ -498,10 +499,10 @@ export class GalaxyLayer implements UniverseSceneLayer {
       return seed / 4294967296;
     };
 
-    const coreColor = new THREE.Color('#ffe0b5');
-    const armColor = new THREE.Color('#86aee8');
-    const nebulaTint = new THREE.Color('#b07aa8');
-    const dustColor = new THREE.Color('#344564');
+    const coreColor = new THREE.Color('#e8cfa8');
+    const armColor = new THREE.Color('#5a7ca8');
+    const nebulaTint = new THREE.Color('#80597c');
+    const dustColor = new THREE.Color('#23324a');
     const tmp = new THREE.Color();
 
     for (let i = 0; i < count; i++) {
@@ -647,15 +648,20 @@ export class GalaxyLayer implements UniverseSceneLayer {
 
     for (let nIdx = 0; nIdx < NEBULA_DEFS.length; nIdx++) {
       const def = NEBULA_DEFS[nIdx];
+      const pal = NOCTURNAL_NEBULA_PALETTES[def.id] ?? {
+        coreColor: def.coreColor,
+        outerColor: def.outerColor,
+        accentColor: def.accentColor,
+      };
       const nebGrp = new THREE.Group();
       const materials: THREE.ShaderMaterial[] = [];
 
       for (let p = 0; p < orientations.length; p++) {
         const mat = new THREE.ShaderMaterial({
           uniforms: {
-            uCoreColor: { value: new THREE.Color(def.coreColor) },
-            uOuterColor: { value: new THREE.Color(def.outerColor) },
-            uAccentColor: { value: new THREE.Color(def.accentColor) },
+            uCoreColor: { value: new THREE.Color(pal.coreColor) },
+            uOuterColor: { value: new THREE.Color(pal.outerColor) },
+            uAccentColor: { value: new THREE.Color(pal.accentColor) },
             uTime: { value: 0 },
             uSeed: { value: (nIdx + 1) * 3.7 + p * 1.9 },
             uOpacity: { value: 0.55 },
@@ -684,7 +690,7 @@ export class GalaxyLayer implements UniverseSceneLayer {
       const sSize = new Float32Array(starCount);
       const sPhase = new Float32Array(starCount);
       const sHdr = new Float32Array(starCount);
-      const accent = new THREE.Color(def.accentColor);
+      const accent = new THREE.Color(pal.accentColor);
       for (let i = 0; i < starCount; i++) {
         const a = hashFloat(nIdx * 100 + i * 7) * Math.PI * 2;
         const b = (hashFloat(nIdx * 100 + i * 13) - 0.5) * Math.PI;

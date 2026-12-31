@@ -27,6 +27,8 @@ export interface SceneFrameContext {
   dtSec: number;
   elapsedSec: number;
   dpr?: number;
+  viewportWidth?: number;
+  viewportHeight?: number;
 }
 
 export interface UniverseSceneLayer {
@@ -143,6 +145,8 @@ export class UniverseEngine {
     const frameCtx: SceneFrameContext = {
       ...ctx,
       dpr: this.renderer.getPixelRatio(),
+      viewportWidth: this.width,
+      viewportHeight: this.height,
     };
     for (const layer of this.layers) {
       layer.update(frameCtx);

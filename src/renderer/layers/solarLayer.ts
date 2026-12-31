@@ -15,8 +15,9 @@ import {
   type CelestialBodyState,
   type CelestialRegistry,
 } from '../../core/celestialRegistry';
+import { computeAtmosphericDiveMix } from '../../core/earthTiles';
 import type { LayerPreferences, VisualPreset } from '../../core/preferences';
-import { KM_PER_AU, worldToCameraRelative } from '../../core/universeScale';
+import { EARTH_RADIUS_KM, KM_PER_AU, worldToCameraRelative } from '../../core/universeScale';
 import {
   createAsciiRingMaterial,
   createAsciiSurfaceMaterial,
@@ -26,7 +27,12 @@ import {
   type AsciiSurfaceHandle,
   type AtmosphereHandle,
 } from '../ascii/asciiSurfaceMaterial';
-import { createGlyphAtlas, type GlyphAtlasHandle } from '../ascii/glyphAtlas';
+import { getCelestialPalette } from '../ascii/celestialPalette';
+import {
+  createGlyphAtlas,
+  getResponsiveCellSizeCss,
+  type GlyphAtlasHandle,
+} from '../ascii/glyphAtlas';
 import type { PickableEntry, SceneFrameContext, UniverseSceneLayer } from '../universeEngine';
 
 const PLANET_TEXTURES: Record<string, string> = {
@@ -58,13 +64,13 @@ const ORBIT_PERIOD_DAYS: Record<string, { body: Body; periodDays: number }> = {
 };
 
 const ATMOSPHERE_SPECS: Record<string, { color: string; scale: number; intensity: number; power: number }> = {
-  venus: { color: '#f0cf8c', scale: 1.07, intensity: 0.72, power: 3.1 },
-  earth: { color: '#6cb4ff', scale: 1.08, intensity: 0.92, power: 2.85 },
-  mars: { color: '#df8258', scale: 1.055, intensity: 0.56, power: 3.4 },
-  jupiter: { color: '#e6c596', scale: 1.06, intensity: 0.58, power: 3.2 },
-  saturn: { color: '#e8d7a6', scale: 1.06, intensity: 0.52, power: 3.3 },
-  uranus: { color: '#8de0e6', scale: 1.07, intensity: 0.68, power: 3.0 },
-  neptune: { color: '#5c8cff', scale: 1.07, intensity: 0.75, power: 2.9 },
+  venus: { color: '#bfa271', scale: 1.07, intensity: 0.62, power: 3.2 },
+  earth: { color: '#569bc2', scale: 1.075, intensity: 0.78, power: 3.0 },
+  mars: { color: '#b56347', scale: 1.055, intensity: 0.48, power: 3.5 },
+  jupiter: { color: '#b39574', scale: 1.06, intensity: 0.50, power: 3.3 },
+  saturn: { color: '#bda77b', scale: 1.06, intensity: 0.46, power: 3.4 },
+  uranus: { color: '#6cb3c7', scale: 1.07, intensity: 0.60, power: 3.1 },
+  neptune: { color: '#567bc2', scale: 1.07, intensity: 0.66, power: 3.0 },
 };
 
 const GAS_WORLDS = new Set(['jupiter', 'saturn', 'uranus', 'neptune', 'venus']);
@@ -212,6 +218,7 @@ export class SolarLayer implements UniverseSceneLayer {
   private layerPrefs: LayerPreferences;
   private pickables: PickableEntry[] = [];
   private asteroidSignature = '';
+  private externalSatellitesActive = false;
   private disposed = false;
 
   private readonly tmpVec = new THREE.Vector3();
@@ -252,6 +259,10 @@ export class SolarLayer implements UniverseSceneLayer {
     }
   }
 
+  public setExternalSatellitesActive(active: boolean): void {
+    this.externalSatellitesActive = active;
+  }
+
   /** Live-updates ASCII shader uniforms with zero scene rebuild. */
   public setVisualPreferences(preset: VisualPreset, asciiIntensity: number): void {
     this.preset = preset;
@@ -261,11 +272,13 @@ export class SolarLayer implements UniverseSceneLayer {
     for (const handle of this.asciiHandles.values()) {
       handle.uniforms.uPreset.value = tuning.mode;
       handle.uniforms.uAmbientFloor.value = tuning.ambientFloor;
+      handle.uniforms.uCellBgFill.value = tuning.cellBgFill;
       handle.uniforms.uAsciiIntensity.value = this.asciiIntensity;
       handle.uniforms.uMaxLuminance.value = tuning.maxLuminance;
     }
     if (this.earthCloudsAscii) {
       this.earthCloudsAscii.uniforms.uPreset.value = tuning.mode;
+      this.earthCloudsAscii.uniforms.uCellBgFill.value = tuning.cellBgFill;
       this.earthCloudsAscii.uniforms.uAsciiIntensity.value = this.asciiIntensity;
     }
     if (this.saturnRingHandle) {
@@ -275,6 +288,7 @@ export class SolarLayer implements UniverseSceneLayer {
     for (const { ascii } of this.asteroidMeshes.values()) {
       ascii.uniforms.uPreset.value = tuning.mode;
       ascii.uniforms.uAmbientFloor.value = tuning.ambientFloor;
+      ascii.uniforms.uCellBgFill.value = tuning.cellBgFill;
       ascii.uniforms.uAsciiIntensity.value = this.asciiIntensity;
     }
   }
@@ -314,10 +328,11 @@ export class SolarLayer implements UniverseSceneLayer {
     if (this.sunCoronaShader) this.sunCoronaShader.uniforms.uTime.value = ctx.elapsedSec;
 
     const simHours = ctx.simDate.getTime() / 3_600_000;
+    const cellCss = getResponsiveCellSizeCss(ctx.viewportWidth);
     for (const [id, mesh] of this.bodyMeshes) {
       const st = this.registry.getBody(id);
       if (!st) continue;
-      if (id === 'iss') mesh.visible = this.layerPrefs.satellites;
+      if (id === 'iss') mesh.visible = this.layerPrefs.satellites && !this.externalSatellitesActive;
 
       const rel = worldToCameraRelative(st.worldPos, camPos);
       mesh.position.set(rel.x, rel.y, rel.z);
@@ -340,20 +355,37 @@ export class SolarLayer implements UniverseSceneLayer {
         ascii.uniforms.uSunDir.value.copy(this.tmpVec);
         ascii.uniforms.uTime.value = ctx.elapsedSec;
         ascii.uniforms.uDpr.value = ctx.dpr ?? 1.0;
+        ascii.uniforms.uCellSizeCss.value.set(cellCss.widthCss, cellCss.heightCss);
         ascii.uniforms.uCameraDistRatio.value = dist / Math.max(1, st.def.radiusKm);
       }
 
-      if (id === 'earth' && this.earthCloudsMesh && this.earthCloudsAscii) {
-        this.earthCloudsMesh.rotation.y = simHours * 0.014;
-        this.earthCloudsAscii.uniforms.uSunDir.value.copy(this.tmpVec);
-        this.earthCloudsAscii.uniforms.uTime.value = ctx.elapsedSec;
-        this.earthCloudsAscii.uniforms.uDpr.value = ctx.dpr ?? 1.0;
-        this.earthCloudsAscii.uniforms.uCameraDistRatio.value = dist / Math.max(1, st.def.radiusKm);
+      if (id === 'earth') {
+        const earthAltKm = Math.max(0, dist - EARTH_RADIUS_KM);
+        const dive = computeAtmosphericDiveMix(earthAltKm);
+        // Crossfade base Earth sphere smoothly out when EarthDetailLayer takes over (zero z-fight)
+        mesh.visible = dive.detailMix < 0.99;
+        if (ascii) {
+          ascii.uniforms.uOpacity.value = 1 - dive.detailMix;
+          ascii.uniforms.uCellScale.value = dive.cellScale;
+          ascii.material.transparent = dive.detailMix > 0.01;
+          ascii.material.depthWrite = dive.detailMix < 0.95;
+        }
+        if (this.earthCloudsMesh && this.earthCloudsAscii) {
+          this.earthCloudsMesh.rotation.y = simHours * 0.014;
+          this.earthCloudsMesh.visible = dive.cloudOpacity > 0.01;
+          this.earthCloudsAscii.uniforms.uSunDir.value.copy(this.tmpVec);
+          this.earthCloudsAscii.uniforms.uTime.value = ctx.elapsedSec;
+          this.earthCloudsAscii.uniforms.uDpr.value = ctx.dpr ?? 1.0;
+          this.earthCloudsAscii.uniforms.uCellSizeCss.value.set(cellCss.widthCss, cellCss.heightCss);
+          this.earthCloudsAscii.uniforms.uOpacity.value = 0.30 * dive.cloudOpacity;
+          this.earthCloudsAscii.uniforms.uCameraDistRatio.value = dist / Math.max(1, st.def.radiusKm);
+        }
       }
 
       if (id === 'saturn' && this.saturnRingHandle && this.saturnRingMesh) {
         this.saturnRingHandle.uniforms.uTime.value = ctx.elapsedSec;
         this.saturnRingHandle.uniforms.uDpr.value = ctx.dpr ?? 1.0;
+        this.saturnRingHandle.uniforms.uCellSizeCss.value.set(cellCss.widthCss, cellCss.heightCss);
         this.saturnRingMesh.getWorldQuaternion(this.tmpQuat).invert();
         this.saturnRingHandle.uniforms.uSunDirLocal.value.copy(this.tmpVec).applyQuaternion(this.tmpQuat).normalize();
       }
@@ -367,7 +399,7 @@ export class SolarLayer implements UniverseSceneLayer {
         beacon.scale.set(size, size, 1);
         const hideClose = st.def.kind === 'planet' || st.def.kind === 'moon';
         beacon.visible =
-          !(id === 'iss' && !this.layerPrefs.satellites) &&
+          !(id === 'iss' && (!this.layerPrefs.satellites || this.externalSatellitesActive)) &&
           !(id === 'sun' && dist < st.def.radiusKm * 14) &&
           (!hideClose || dist > st.def.radiusKm * (26 - solar * 6));
       }
@@ -397,6 +429,7 @@ export class SolarLayer implements UniverseSceneLayer {
       entry.ascii.uniforms.uSunDir.value.copy(this.tmpVec);
       entry.ascii.uniforms.uTime.value = ctx.elapsedSec;
       entry.ascii.uniforms.uDpr.value = ctx.dpr ?? 1.0;
+      entry.ascii.uniforms.uCellSizeCss.value.set(cellCss.widthCss, cellCss.heightCss);
     }
   }
 
@@ -470,12 +503,13 @@ export class SolarLayer implements UniverseSceneLayer {
         continue;
       }
 
-      // Planetary bodies, Earth's Moon, and Galilean moons wear 3-track ASCII shaders
+      // Planetary bodies, Earth's Moon, and Galilean moons wear unified nocturnal 3-track ASCII shaders
       const isGas = GAS_WORLDS.has(def.id);
       const isEarth = def.id === 'earth';
       const ascii = createAsciiSurfaceMaterial({
         atlas: this.atlas.texture,
         baseColor: def.color,
+        palette: getCelestialPalette(def.id),
         track: isGas ? 2 : 0,
         cellScale: 1.0,
         detectOcean: isEarth,
@@ -526,14 +560,15 @@ export class SolarLayer implements UniverseSceneLayer {
       if (isEarth) {
         const cloudAscii = createAsciiSurfaceMaterial({
           atlas: this.atlas.texture,
-          baseColor: '#e6f0ff',
+          baseColor: '#e6eff2',
+          palette: getCelestialPalette('earth-clouds'),
           track: 2,
           cellScale: 1.0,
           isGas: true,
           asciiIntensity: this.asciiIntensity * 0.72,
           preset: this.preset,
           transparent: true,
-          opacity: 0.36,
+          opacity: 0.30,
           depthWrite: false,
         });
         this.loadTexAsync(PLANET_TEXTURES.earthClouds, (tex) => {
@@ -559,6 +594,8 @@ export class SolarLayer implements UniverseSceneLayer {
           outerR,
           this.preset,
           this.asciiIntensity,
+          1.0,
+          getCelestialPalette('saturn-ring'),
         );
         this.loadTexAsync(PLANET_TEXTURES.saturnRing, (tex) => {
           ringHandle.uniforms.uMap.value = tex;
@@ -685,7 +722,8 @@ export class SolarLayer implements UniverseSceneLayer {
     for (const neo of list) {
       const ascii = createAsciiSurfaceMaterial({
         atlas: this.atlas.texture,
-        baseColor: neo.meta?.hazardous ? '#e0634e' : '#96a5ba',
+        baseColor: neo.meta?.hazardous ? '#a65a48' : '#7b8794',
+        palette: getCelestialPalette(neo.meta?.hazardous ? 'asteroid-hazardous' : 'asteroid'),
         track: 0,
         cellScale: 1.0,
         asciiIntensity: this.asciiIntensity,

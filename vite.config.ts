@@ -28,6 +28,9 @@ function productionCspPlugin(): Plugin {
 export default defineConfig({
   base: './',
   plugins: [productionCspPlugin()],
+  worker: {
+    format: 'es',
+  },
   build: {
     chunkSizeWarningLimit: 700,
     rolldownOptions: {

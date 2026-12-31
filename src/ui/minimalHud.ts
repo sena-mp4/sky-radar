@@ -1,6 +1,6 @@
 /**
  * Minimal dark translucent HUD occupying <10% of the viewport.
- * Built strictly with DOM createElement + textContent (zero innerHTML).
+ * Built strictly with DOM createElement + textContent (zero innerHTML, zero inline style).
  */
 
 import type { CameraControlMode } from '../core/cameraRig';
@@ -13,11 +13,15 @@ export interface HudSnapshot {
   focusId: string;
   focusName: string;
   altitudeKm: number;
+  velocityKms?: number | null;
   cameraMode: CameraControlMode;
   simDate: Date;
   timeScaleLabel: string;
   paused: boolean;
   issStatus: string;
+  satCount: number;
+  satSource: 'live' | 'bundled' | 'idle';
+  showSatellites: boolean;
   neoCount: number;
   visualPreset: VisualPreset;
   asciiIntensity: number;
@@ -29,6 +33,7 @@ export interface HudCallbacks {
   onStepSpeed: (direction: -1 | 1) => void;
   onJumpLive: () => void;
   onToggleCameraMode: () => void;
+  onToggleSatellites: () => void;
   onResetCamera: () => void;
   onToggleHud: () => void;
   onCyclePreset: () => void;
@@ -79,6 +84,7 @@ export class MinimalHud {
   private readonly pauseBtn: HTMLButtonElement;
   private readonly targetButtons = new Map<string, HTMLButtonElement>();
   private readonly modeBtn: HTMLButtonElement;
+  private readonly satsBtn: HTMLButtonElement;
   private readonly presetBtn: HTMLButtonElement;
   private readonly asciiSlider: HTMLInputElement;
   private readonly asciiValueLabel: HTMLElement;
@@ -139,6 +145,10 @@ export class MinimalHud {
     this.modeBtn.title = 'Toggle Orbit / Free Flight (L)';
     this.modeBtn.addEventListener('click', () => callbacks.onToggleCameraMode());
 
+    this.satsBtn = el('button', 'hud-btn active', 'Sats');
+    this.satsBtn.title = 'Toggle live orbital traffic';
+    this.satsBtn.addEventListener('click', () => callbacks.onToggleSatellites());
+
     const sep2 = el('span', 'hud-sep');
 
     this.presetBtn = el('button', 'hud-btn hud-btn-preset', 'ASCII RPG');
@@ -163,23 +173,23 @@ export class MinimalHud {
     this.asciiValueLabel = el('span', 'hud-slider-val', '72%');
     asciiWrap.append(asciiTag, this.asciiSlider, this.asciiValueLabel);
 
-    const resetBtn = el('button', 'hud-btn', 'Reset (R)');
+    const resetBtn = el('button', 'hud-btn', 'Reset');
     resetBtn.title = 'Reset camera to Earth (R)';
     resetBtn.addEventListener('click', () => callbacks.onResetCamera());
 
-    const hideBtn = el('button', 'hud-btn', 'Hide (H)');
+    const hideBtn = el('button', 'hud-btn', 'Hide');
     hideBtn.title = 'Hide HUD (H)';
     hideBtn.addEventListener('click', () => callbacks.onToggleHud());
 
-    bottomDock.append(this.modeBtn, sep2, this.presetBtn, asciiWrap, resetBtn, hideBtn);
+    bottomDock.append(this.modeBtn, this.satsBtn, sep2, this.presetBtn, asciiWrap, resetBtn, hideBtn);
 
     // Subtle bottom-left micro-status & control hint
     const bottomLeft = el('div', 'hud-micro-hint');
-    this.statusChip = el('span', 'hud-status', 'ISS idle · NEO 0');
+    this.statusChip = el('span', 'hud-status', 'SAT 0 · NEO 0');
     const hint = el(
       'span',
       'hud-hint-text',
-      'Drag orbit · Shift/Right-drag tilt · Wheel zoom · Dbl-click fly · WASD+QE free',
+      'Drag orbit · Shift/Right-drag tilt · Wheel zoom · Click sat · Dbl-click fly · WASD+QE',
     );
     bottomLeft.append(this.statusChip, hint);
 
@@ -195,9 +205,14 @@ export class MinimalHud {
   public update(snapshot: HudSnapshot): void {
     this.planeBadge.textContent = snapshot.scalePlane.toUpperCase();
     this.targetLabel.textContent = snapshot.focusName;
-    this.altLabel.textContent = formatDistance(snapshot.altitudeKm);
+    if (snapshot.velocityKms !== undefined && snapshot.velocityKms !== null && Number.isFinite(snapshot.velocityKms)) {
+      this.altLabel.textContent = `${formatDistance(snapshot.altitudeKm)} · ${snapshot.velocityKms.toFixed(2)} km/s`;
+    } else {
+      this.altLabel.textContent = formatDistance(snapshot.altitudeKm);
+    }
     this.modeBadge.textContent = snapshot.cameraMode === 'free' ? 'FREE' : 'ORBIT';
     this.modeBtn.textContent = snapshot.cameraMode === 'free' ? 'Free (L)' : 'Orbit (L)';
+    this.satsBtn.classList.toggle('active', snapshot.showSatellites);
 
     this.clockLabel.textContent = formatUtcShort(snapshot.simDate);
     this.speedLabel.textContent = snapshot.paused ? 'PAUSED' : snapshot.timeScaleLabel;
@@ -207,7 +222,8 @@ export class MinimalHud {
       btn.classList.toggle('active', id === snapshot.focusId);
     }
 
-    this.statusChip.textContent = `ISS ${snapshot.issStatus} · NEO ${snapshot.neoCount}`;
+    const satTag = snapshot.satCount > 0 ? `${snapshot.satCount} ${snapshot.satSource}` : snapshot.issStatus;
+    this.statusChip.textContent = `SAT ${satTag} · NEO ${snapshot.neoCount}`;
     this.presetBtn.textContent = PRESET_LABELS[snapshot.visualPreset];
     const pct = Math.round(snapshot.asciiIntensity * 100);
     if (document.activeElement !== this.asciiSlider) {

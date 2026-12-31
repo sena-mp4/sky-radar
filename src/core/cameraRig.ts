@@ -402,6 +402,8 @@ export class CameraRig {
   }
 
   private getMinAltitudeKm(): number {
+    // Allow atmospheric dive down to ~18 km above Earth while keeping safe margin elsewhere
+    if (this.focusId === 'earth') return 18;
     return Math.max(8, this.focusRadiusKm * 0.045);
   }
 

@@ -13,6 +13,8 @@ import {
   ASCII_CELL_HEIGHT_PX,
   ASCII_CELL_WIDTH_PX,
   ASCII_CELLS_PER_ROW,
+  ASCII_MOBILE_CELL_HEIGHT_PX,
+  ASCII_MOBILE_CELL_WIDTH_PX,
   ASCII_TRACK_CHARS,
   ASCII_TRACK_COUNT,
   computeScreenCellSizePx,
@@ -24,11 +26,18 @@ import {
   getPresetAsciiTuning,
 } from '../src/renderer/ascii/asciiSurfaceMaterial';
 import {
+  CELESTIAL_PALETTES,
+  NOCTURNAL_NEBULA_PALETTES,
+  NOCTURNAL_VOID_HEX,
+  getCelestialPalette,
+  gradeToCelestialPalette,
+} from '../src/renderer/ascii/celestialPalette';
+import {
   BLOOM_LUMINANCE_THRESHOLD,
   getBloomResolutionScale,
 } from '../src/renderer/postFx';
 
-describe('Slice 2 celestial & ASCII visual contracts', () => {
+describe('Slice 2 & 3 celestial & unified nocturnal ASCII visual contracts', () => {
   it('registers all 5 navigable volumetric nebulae with finite 3D galactic coordinates', () => {
     const registry = new CelestialRegistry();
     registry.update(new Date('2026-12-30T12:00:00Z'));
@@ -54,6 +63,7 @@ describe('Slice 2 celestial & ASCII visual contracts', () => {
       expect(Number.isFinite(n.worldPos.z)).toBe(true);
       expect(n.distanceFromSunKm).toBeGreaterThan(1e9);
       expect(n.def.radiusKm).toBeGreaterThan(1e9);
+      expect(NOCTURNAL_NEBULA_PALETTES[n.def.id]).toBeDefined();
     }
   });
 
@@ -90,22 +100,27 @@ describe('Slice 2 celestial & ASCII visual contracts', () => {
     expect(distanceVec3(rel0, rel1)).toBeGreaterThan(100_000);
   });
 
-  it('keeps 3-track ASCII atlas structure and preset luminance guard strictly below bloom threshold', () => {
+  it('keeps refined micro-glyph cell sizes, zero-box dark-ascii-rpg void, and luminance ceiling', () => {
     expect(ASCII_TRACK_CHARS).toHaveLength(ASCII_TRACK_COUNT);
     expect(ASCII_ATLAS_WIDTH).toBe(1024);
     expect(ASCII_ATLAS_HEIGHT).toBe(288);
-    expect(ASCII_CELL_WIDTH_PX).toBe(7.0);
-    expect(ASCII_CELL_HEIGHT_PX).toBe(11.0);
+    expect(ASCII_CELL_WIDTH_PX).toBe(5.5);
+    expect(ASCII_CELL_HEIGHT_PX).toBe(8.5);
+    expect(ASCII_MOBILE_CELL_WIDTH_PX).toBe(4.8);
+    expect(ASCII_MOBILE_CELL_HEIGHT_PX).toBe(7.5);
     for (const row of ASCII_TRACK_CHARS) {
       expect(row).toHaveLength(ASCII_CELLS_PER_ROW);
     }
 
-    const cell1x = computeScreenCellSizePx(1.0);
-    expect(cell1x.widthPx).toBe(7.0);
-    expect(cell1x.heightPx).toBe(11.0);
-    const cell2x = computeScreenCellSizePx(2.0);
-    expect(cell2x.widthPx).toBe(14.0);
-    expect(cell2x.heightPx).toBe(22.0);
+    const cellDesktop = computeScreenCellSizePx(1.0, 1.0, 1280);
+    expect(cellDesktop.widthPx).toBe(5.5);
+    expect(cellDesktop.heightPx).toBe(8.5);
+    const cellDesktop2x = computeScreenCellSizePx(2.0, 1.0, 1280);
+    expect(cellDesktop2x.widthPx).toBe(11.0);
+    expect(cellDesktop2x.heightPx).toBe(17.0);
+    const cellMobile = computeScreenCellSizePx(1.0, 1.0, 390);
+    expect(cellMobile.widthPx).toBe(4.8);
+    expect(cellMobile.heightPx).toBe(7.5);
     const cellTiny = computeScreenCellSizePx(0.1);
     expect(cellTiny.widthPx).toBeGreaterThanOrEqual(3.0);
     expect(cellTiny.heightPx).toBeGreaterThanOrEqual(5.0);
@@ -121,6 +136,7 @@ describe('Slice 2 celestial & ASCII visual contracts', () => {
     expect(asciiSrc).toContain('dFdy(vUv)');
     expect(asciiSrc).toContain('seamSafe');
     expect(asciiSrc).toContain('uDpr');
+    expect(asciiSrc).toContain('gradeToCelestialPalette');
 
     expect(presetToShaderMode('dark-ascii-rpg')).toBe(0);
     expect(presetToShaderMode('tactical-radar')).toBe(1);
@@ -128,6 +144,11 @@ describe('Slice 2 celestial & ASCII visual contracts', () => {
 
     expect(ASCII_MAX_LUMINANCE).toBeLessThanOrEqual(0.92);
     expect(BLOOM_LUMINANCE_THRESHOLD).toBe(1.0);
+
+    // Zero tinted cell boxes in dark-ascii-rpg preset
+    expect(getPresetAsciiTuning('dark-ascii-rpg').cellBgFill).toBe(0.0);
+    expect(getPresetAsciiTuning('tactical-radar').cellBgFill).toBeLessThanOrEqual(0.02);
+    expect(getPresetAsciiTuning('subtle-glyphs').cellBgFill).toBeLessThanOrEqual(0.02);
 
     for (const preset of ['dark-ascii-rpg', 'tactical-radar', 'subtle-glyphs'] as const) {
       const tuning = getPresetAsciiTuning(preset);
@@ -139,9 +160,45 @@ describe('Slice 2 celestial & ASCII visual contracts', () => {
     expect(getBloomResolutionScale('high')).toBeGreaterThan(getBloomResolutionScale('balanced'));
   });
 
+  it('defines unified nocturnal celestial palettes and grades textures into [0..1]', () => {
+    expect(NOCTURNAL_VOID_HEX).toBe('#030508');
+    const expectedBodies = [
+      'earth',
+      'moon',
+      'mercury',
+      'mars',
+      'venus',
+      'jupiter',
+      'saturn',
+      'saturn-ring',
+      'uranus',
+      'neptune',
+      'asteroid',
+    ];
+    for (const id of expectedBodies) {
+      const pal = CELESTIAL_PALETTES[id];
+      expect(pal).toBeDefined();
+      expect(pal.shadowTint).toMatch(/^#[0-9a-f]{6}$/i);
+      expect(pal.midTint).toMatch(/^#[0-9a-f]{6}$/i);
+      expect(pal.highlightTint).toMatch(/^#[0-9a-f]{6}$/i);
+    }
+
+    const earthPal = getCelestialPalette('earth');
+    const land = gradeToCelestialPalette([0.45, 0.38, 0.22], earthPal, false);
+    const ocean = gradeToCelestialPalette([0.1, 0.25, 0.72], earthPal, true);
+    for (const ch of [...land, ...ocean]) {
+      expect(ch).toBeGreaterThanOrEqual(0);
+      expect(ch).toBeLessThanOrEqual(1);
+    }
+    // Graded ocean leans cool cyan-blue while land leans emerald-silver
+    expect(ocean[2]).toBeGreaterThan(ocean[0]);
+    expect(land[1]).toBeGreaterThan(land[0]);
+  });
+
   it('includes explicit Three.js logarithmicDepthBuffer chunks across all custom shaders', () => {
     const shaderFiles = [
       'src/renderer/ascii/asciiSurfaceMaterial.ts',
+      'src/renderer/ascii/earthAsciiMaterial.ts',
       'src/renderer/layers/galaxyLayer.ts',
       'src/renderer/layers/solarLayer.ts',
     ];

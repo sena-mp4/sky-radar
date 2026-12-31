@@ -1,7 +1,8 @@
 /**
  * Procedural 3-track high-density ASCII glyph atlas (1024×288, zero external font fetches, CSP-safe).
  * Vertical monospace cell proportions (64×96 px per cell, 16 columns × 3 rows) with light/regular
- * stroke weight so screen-space micro-cells (~7×11 CSS px) knit cleanly with zero chunky blocks.
+ * stroke weight so screen-space micro-cells (~5.5×8.5 CSS px desktop, ~4.8×7.5 mobile) knit cleanly
+ * with zero chunky blocks.
  * Row 0: Land / Rock / Solid terrain
  * Row 1: Ocean / Reflective liquid (delicate horizontal shimmer streaks)
  * Row 2: Gas / Clouds / Rings (wispy directional glyphs)
@@ -14,8 +15,11 @@ export const ASCII_CELLS_PER_ROW = 16;
 export const ASCII_TRACK_COUNT = 3;
 export const ASCII_ATLAS_WIDTH = 1024;
 export const ASCII_ATLAS_HEIGHT = 288;
-export const ASCII_CELL_WIDTH_PX = 7.0;
-export const ASCII_CELL_HEIGHT_PX = 11.0;
+export const ASCII_CELL_WIDTH_PX = 5.5;
+export const ASCII_CELL_HEIGHT_PX = 8.5;
+export const ASCII_MOBILE_CELL_WIDTH_PX = 4.8;
+export const ASCII_MOBILE_CELL_HEIGHT_PX = 7.5;
+export const ASCII_MOBILE_BREAKPOINT_PX = 640;
 
 /**
  * 16 glyphs per track ordered strictly from delicate low-light punctuation to dense ink.
@@ -35,16 +39,37 @@ export function presetToShaderMode(preset: VisualPreset): number {
   return 0;
 }
 
+/**
+ * Returns base CSS-pixel cell dimensions tightened gracefully on narrow mobile viewports.
+ */
+export function getResponsiveCellSizeCss(viewportWidth?: number): {
+  widthCss: number;
+  heightCss: number;
+} {
+  if (viewportWidth !== undefined && Number.isFinite(viewportWidth) && viewportWidth < ASCII_MOBILE_BREAKPOINT_PX) {
+    return {
+      widthCss: ASCII_MOBILE_CELL_WIDTH_PX,
+      heightCss: ASCII_MOBILE_CELL_HEIGHT_PX,
+    };
+  }
+  return {
+    widthCss: ASCII_CELL_WIDTH_PX,
+    heightCss: ASCII_CELL_HEIGHT_PX,
+  };
+}
+
 /** Computes crisp DPR-aware screen-space monospace cell size in physical pixels. */
 export function computeScreenCellSizePx(
   dpr: number,
   cellScale = 1.0,
+  viewportWidth?: number,
 ): { widthPx: number; heightPx: number } {
   const safeDpr = Number.isFinite(dpr) && dpr > 0 ? dpr : 1.0;
   const safeScale = Number.isFinite(cellScale) && cellScale > 0 ? cellScale : 1.0;
+  const { widthCss, heightCss } = getResponsiveCellSizeCss(viewportWidth);
   return {
-    widthPx: Math.max(3.0, ASCII_CELL_WIDTH_PX * safeDpr * safeScale),
-    heightPx: Math.max(5.0, ASCII_CELL_HEIGHT_PX * safeDpr * safeScale),
+    widthPx: Math.max(3.0, widthCss * safeDpr * safeScale),
+    heightPx: Math.max(5.0, heightCss * safeDpr * safeScale),
   };
 }
 
@@ -55,7 +80,7 @@ export interface GlyphAtlasHandle {
 
 /**
  * Renders the 3-track ASCII atlas onto an offscreen canvas with regular stroke weight
- * and crisp non-mipmapped filtering so micro-glyphs stay needle-sharp at ~7×11 CSS px.
+ * and crisp non-mipmapped filtering so micro-glyphs stay needle-sharp at ~5.5×8.5 CSS px.
  */
 export function createGlyphAtlas(): GlyphAtlasHandle {
   const canvas = document.createElement('canvas');
