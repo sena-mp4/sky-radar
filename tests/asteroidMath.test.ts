@@ -119,26 +119,22 @@ describe('asteroidMath & NASA-Punk compliance', () => {
     expect(formatLightTime(-1)).toBe('--');
   });
 
-  it('enforces designsystem.md tokens, tiered quality CSS, themes, and CSP constraints', () => {
-    const dsPath = path.resolve('designsystem.md');
-    expect(fs.existsSync(dsPath)).toBe(true);
-    const dsContent = fs.readFileSync(dsPath, 'utf8');
-    expect(dsContent.length).toBeGreaterThan(300);
-    expect(dsContent).toContain('Chakra Petch');
-    expect(dsContent).toContain('JetBrains Mono');
-
+  it('enforces dark observatory CSS, safe minimalHud, and strict CSP constraints', () => {
     const cssContent = fs.readFileSync(path.resolve('src/style.css'), 'utf8');
-    expect(cssContent).toContain(":root[data-quality='low']");
-    expect(cssContent).toMatch(/backdrop-filter\s*:\s*none/i);
-    expect(cssContent).toContain(":root[data-theme='light']");
-    expect(cssContent).toContain(":root[data-theme='night']");
+    expect(cssContent).toContain('#030508');
+    expect(cssContent).toContain('#sky-canvas');
+    expect(cssContent).toContain('.hud-pill');
 
-    const hudContent = fs.readFileSync(path.resolve('src/ui/hud.ts'), 'utf8');
+    const hudContent = fs.readFileSync(path.resolve('src/ui/minimalHud.ts'), 'utf8');
     expect(hudContent).not.toMatch(/\sstyle="/i);
+    expect(hudContent).not.toMatch(/\.innerHTML\s*=/i);
+    expect(hudContent).not.toMatch(/\beval\s*\(/);
 
     const viteContent = fs.readFileSync(path.resolve('vite.config.ts'), 'utf8');
     expect(viteContent).toContain('https://fonts.googleapis.com');
     expect(viteContent).toContain('https://fonts.gstatic.com');
     expect(viteContent).toContain("script-src 'self'");
+    expect(viteContent).toContain("object-src 'none'");
+    expect(viteContent).toContain("base-uri 'none'");
   });
 });

@@ -13,8 +13,12 @@
     "generate-textures": "node scripts/generate-textures.mjs"
   },
   "dependencies": {
+    "3d-tiles-renderer": "^0.5.5",
     "astronomy-engine": "^2.1.19",
-    "three": "^0.187.0"
+    "postprocessing": "^6.39.6",
+    "satellite.js": "^7.2.0",
+    "three": "^0.187.0",
+    "three.quarks": "^0.18.0"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

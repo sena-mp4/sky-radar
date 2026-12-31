@@ -1,46 +1,43 @@
 # AGENTS.md — Sky Radar
 
-Static, mobile-first 3D planetarium and space observatory built for GitHub Pages with Three.js, TypeScript, Vite, and `astronomy-engine`.
+Static, continuous-scale 3D space observatory built for GitHub Pages with Three.js, TypeScript, Vite, and `astronomy-engine`.
 
 ## Stack & Verification
-- Runtime: static browser app (`type: "module"`), Vite 8, TypeScript, Three.js, `astronomy-engine`, Vitest.
+- Runtime: static browser app (`type: "module"`), Vite 8, TypeScript 7, Three.js, `astronomy-engine`, Vitest 5.
+- Planned slice libraries: `3d-tiles-renderer`, `three.quarks`, `satellite.js`, `postprocessing`.
 - Dev server: `npm run dev`
 - Tests: `npm test` (`vitest run`)
 - Full gate: `npm run verify` (`tsc --noEmit && vitest run && vite build`) — run before finalizing changes.
-- Data/asset scripts: `npm run refresh-asteroids`, `npm run generate-textures`.
+- Data refresh: `npm run refresh-asteroids` (GitHub Actions workflow `.github/workflows/update-asteroids.yml`).
 
 ## Module Boundaries
-- `src/astronomy/`: pure math and astronomy conversions (no DOM, network, or Three.js imports).
-- `src/renderer/`: sole layer allowed to import Three.js; dispose geometries, materials, and textures on unmount.
-- `src/services/`: external data fetching (ISS telemetry, asteroids JSON) with graceful offline fallbacks.
-- `src/platform/`: geolocation and device-orientation sensors (in-memory only).
-- `src/ui/`: mobile-first touch UI (5-tab bottom dock, safe-area insets, desktop expansion).
-- `src/config/`: graphics quality profiles (`src/config/graphicsQuality.ts`) and app constants.
+- `src/core/`: pure simulation, Floating Origin math, 4-scale director, camera rig, celestial registry, cosmic clock, and preferences (zero Three.js or DOM imports).
+- `src/astronomy/`: reusable pure math and `astronomy-engine` ephemeris helpers (no DOM, network, or Three.js).
+- `src/renderer/`: sole layer allowed to import Three.js; pin camera at `(0, 0, 0)` with Floating Origin offsets and call `.dispose()` on all GPU resources at teardown.
+- `src/services/`: external read-only data feeds (`spaceFeeds.ts`: asteroids JSON + polite ISS poller) with offline fallbacks.
+- `src/ui/`: minimal dark translucent HUD (`minimalHud.ts`); build DOM via `createElement` + `textContent`, never `innerHTML` with external data.
+- `src/config/`: shared constants and physical metadata.
 
-## Graphics Profiles (`LOW` / `MEDIUM` / `HIGH`)
-- Control expensive effects via `data-quality="low" | "medium" | "high"`:
-  - `LOW`: dirty-flag on-demand rendering (0 FPS idle), `antialias: false`, `maxDpr <= 1.25`, `backdrop-filter: none`, simplified shaders.
-  - `MEDIUM` (default): `maxDpr <= 1.5`, up to 30 FPS animated, clouds/night lights, subtle blur.
-  - `HIGH`: `antialias: true`, `maxDpr <= 2.0`, up to 60 FPS, full shaders (solar plasma, corona, ring shadows).
-- Never use `ctx.shadowBlur` in any 2D Canvas; use radial gradients or concentric circles instead.
-- Keep `public/data/stars.json` compact (`[ra, dec, mag, bv, name?]`, `mag <= 6.0`, `< 200 KB`).
+## Continuous-Scale & Precision Rules
+- World space uses `Float64` kilometers (Sun at origin); convert to camera-relative `Float32` via `worldToCameraRelative(worldPos, cameraWorldPos)`.
+- Use `logarithmicDepthBuffer: true`, `ACESFilmicToneMapping`, and near-black clear color `#030508`.
+- Scale planes blend smoothly across `atmosphere`, `planet`, `solar`, and `galaxy` without hard scene cuts.
+- Support both Google-Earth orbit (with auto horizon tilt) and `WASD` + `Q/E` free flight, plus spline fly-to cancelled on user input.
 
-## 3D Pipeline (`wrong-nebula` / Sculta)
-- Keep `.glb` models in `public/models/` registered in `public/models/manifest.json` using relative paths `./models/<name>.glb`.
-- Each `.glb` must stay `< 500 KB` with valid glTF 2.0 magic bytes and a procedural fallback in `src/renderer/spacecraftModels.ts`.
-- Render stars with `THREE.Points` and vertex attributes; show a friendly fallback if WebGL is unavailable.
+## Quality Profiles (`ultra` | `high` | `balanced`)
+- `ultra`: max DPR `<= 2.0`, full shaders, particles, and post-processing.
+- `high` (default): max DPR `<= 1.5`, balanced shader and particle density.
+- `balanced`: max DPR `<= 1.25`, lighter effects for mobile/battery devices.
 
-## Astronomical Coordinate Convention
-- Surface observer sits at origin: `+Y` zenith, `-Z` North, `+X` East, `+Z` South, `-X` West.
-- Azimuth runs clockwise from North (`N -> E -> S -> W`: `0`, `90`, `180`, `270` deg).
-- Facing North places East on the right; looking up at zenith places East on the left.
-- Keep `alt/az -> 3D vector` conversion pure and unit-tested; objects with `altitude < 0` stay below the horizon.
+## Assets & 3D Pipeline
+- Preserve static catalogs in `public/data/` (`asteroids.json`, `stars.json`, `constellations.json`, `coastlines.json`).
+- Keep planetary textures in `public/textures/planets/` and `.glb` models in `public/models/` (`manifest.json` relative `./models/<name>.glb` paths).
+- Provide flat physical color or procedural fallbacks when offline or when textures/WebGL are unavailable.
 
 ## Security & Privacy Invariants
-- Never place `NASA_API_KEY` or secrets in client code or `VITE_*` variables; refresh `public/data/asteroids.json` via GitHub Actions with JPL CAD keyless fallback.
-- Poll `https://api.wheretheiss.at/v1/satellites/25544` at most once every 10-15 s with offline handling.
-- Keep strict CSP (`default-src 'self'`, `script-src 'self'`, `object-src 'none'`, `base-uri 'none'`, `connect-src 'self' https://api.wheretheiss.at`).
-- Never use `eval`, `new Function`, `document.write`, or `innerHTML` with external data.
-- Keep geolocation/compass strictly in local memory (no cookies, `localStorage`, `sessionStorage`, or tracking); fallback to Teresina, PI (`-5.09, -42.80`).
-- Preserve data/license credits in `README.md` and the in-app footer.
-- Never run `git push` without explicit user confirmation (unless explicitly authorized for a task).
+- Never place `NASA_API_KEY` or secrets in client code or `VITE_*` variables.
+- Keep strict CSP in `vite.config.ts`: `default-src 'self'`, `script-src 'self'`, `object-src 'none'`, `base-uri 'none'`, allow-listing only read-only space/tile APIs (`api.wheretheiss.at`, `tiles.maps.eox.at`, `s3.amazonaws.com`, `celestrak.org`, `services.swpc.noaa.gov`) plus `blob:` and `data:`.
+- Poll `api.wheretheiss.at` at most once every 15 s (pause when tab hidden).
+- `localStorage` is allowed strictly for non-sensitive UI preferences (`sky-radar.preferences.v1`) with graceful fallback when unavailable; never store credentials or tracking IDs.
+- Never use `eval`, `new Function`, or `document.write`; run secret audit before commit/push.
+- Never run `git push --force` or delete critical assets without explicit user approval.

@@ -5,10 +5,10 @@ const PROD_CSP = [
   "script-src 'self'",
   "style-src 'self' https://fonts.googleapis.com",
   "font-src 'self' https://fonts.gstatic.com",
-  "img-src 'self' data:",
-  "connect-src 'self' https://api.wheretheiss.at",
+  "img-src 'self' data: blob: https://tiles.maps.eox.at https://s3.amazonaws.com",
+  "connect-src 'self' blob: data: https://api.wheretheiss.at https://tiles.maps.eox.at https://s3.amazonaws.com https://celestrak.org https://services.swpc.noaa.gov",
   "manifest-src 'self'",
-  "worker-src 'self'",
+  "worker-src 'self' blob:",
   "object-src 'none'",
   "base-uri 'none'",
   "form-action 'self'",
@@ -29,7 +29,7 @@ export default defineConfig({
   base: './',
   plugins: [productionCspPlugin()],
   build: {
-    chunkSizeWarningLimit: 650,
+    chunkSizeWarningLimit: 700,
     rolldownOptions: {
       output: {
         codeSplitting: {

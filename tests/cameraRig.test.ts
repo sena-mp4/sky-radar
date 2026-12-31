@@ -1,0 +1,77 @@
+import { describe, expect, it } from 'vitest';
+import { CameraRig } from '../src/core/cameraRig';
+import { distanceVec3 } from '../src/core/universeScale';
+
+const EARTH_POS = { x: 1.496e8, y: 0, z: 0 };
+const EARTH_R = 6_371;
+
+describe('CameraRig', () => {
+  it('orbits smoothly with damping and applies gentle auto horizon tilt near atmosphere', () => {
+    const rig = new CameraRig({
+      focusId: 'earth',
+      focusRadiusKm: EARTH_R,
+      initialDistanceKm: EARTH_R * 4,
+      autoTilt: true,
+    });
+    rig.snapToFocus('earth', EARTH_POS, EARTH_R * 3, EARTH_R);
+    const startPose = rig.getPose();
+    expect(startPose.tiltDeg).toBeLessThan(1);
+
+    rig.orbitDrag(120, -40);
+    const midPose = rig.step(0.05, EARTH_POS, EARTH_R);
+    expect(midPose.yawRad).not.toBe(startPose.yawRad);
+
+    // Zoom close to surface and verify auto horizon tilt activates
+    rig.snapToFocus('earth', EARTH_POS, 400, EARTH_R);
+    for (let i = 0; i < 40; i++) {
+      rig.step(0.05, EARTH_POS, EARTH_R);
+    }
+    const lowPose = rig.getPose();
+    expect(lowPose.tiltDeg).toBeGreaterThan(15);
+  });
+
+  it('transitions seamlessly into WASD free flight with boost', () => {
+    const rig = new CameraRig({ focusId: 'earth', focusRadiusKm: EARTH_R });
+    rig.snapToFocus('earth', EARTH_POS, EARTH_R * 3, EARTH_R);
+    const before = rig.getPose().position;
+
+    for (let i = 0; i < 10; i++) {
+      rig.step(0.05, EARTH_POS, EARTH_R, {
+        forward: 1,
+        right: 0,
+        up: 0.5,
+        boost: true,
+      });
+    }
+
+    const after = rig.getPose();
+    expect(after.mode).toBe('free');
+    expect(distanceVec3(before, after.position)).toBeGreaterThan(5_000);
+
+    const toggled = rig.toggleMode();
+    expect(toggled).toBe('orbit');
+  });
+
+  it('flies along a curved spline and cancels immediately on user drag', () => {
+    const rig = new CameraRig({ focusId: 'earth', focusRadiusKm: EARTH_R });
+    rig.snapToFocus('earth', EARTH_POS, EARTH_R * 3, EARTH_R);
+
+    const marsPos = { x: -2.2e8, y: 1e6, z: 5e7 };
+    rig.flyTo('mars', marsPos, 15_000, 3_389.5, 1.0);
+    expect(rig.getPose().isFlyingTo).toBe(true);
+
+    // Mid-flight cancel on user drag
+    rig.step(0.25, marsPos, 3_389.5);
+    rig.orbitDrag(15, 0);
+    expect(rig.getPose().isFlyingTo).toBe(false);
+
+    // Complete a fresh fly-to
+    rig.flyTo('mars', marsPos, 15_000, 3_389.5, 1.0);
+    for (let i = 0; i < 25; i++) {
+      rig.step(0.05, marsPos, 3_389.5);
+    }
+    const arrived = rig.getPose();
+    expect(arrived.isFlyingTo).toBe(false);
+    expect(arrived.altitudeKm).toBeCloseTo(15_000, -1);
+  });
+});
