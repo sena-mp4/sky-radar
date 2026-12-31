@@ -378,6 +378,31 @@ export const NOCTURNAL_NEBULA_PALETTES: Readonly<Record<string, NebulaPalette>> 
     outerColor: '#42609e',
     accentColor: '#c4e0ff',
   },
+  'triangulum-m33': {
+    coreColor: '#d9ecff',
+    outerColor: '#3f76c9',
+    accentColor: '#9be0ff',
+  },
+  lmc: {
+    coreColor: '#ffebf0',
+    outerColor: '#4d73b8',
+    accentColor: '#ff8cb8',
+  },
+  smc: {
+    coreColor: '#e8efff',
+    outerColor: '#46679e',
+    accentColor: '#b8dcff',
+  },
+  'sombrero-m104': {
+    coreColor: '#ffe7b3',
+    outerColor: '#5c4b3a',
+    accentColor: '#ffd28a',
+  },
+  'whirlpool-m51': {
+    coreColor: '#ffdfb8',
+    outerColor: '#486db5',
+    accentColor: '#ff82ab',
+  },
 };
 
 export function getCelestialPalette(bodyId: string): CelestialPalette {

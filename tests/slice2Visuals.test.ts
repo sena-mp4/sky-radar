@@ -45,13 +45,13 @@ import {
 } from '../src/renderer/postFx';
 
 describe('Unified full-screen ASCII lens, Gargantua black hole, and 3D galaxy visual contracts', () => {
-  it('registers all 12 deep-sky landmarks with finite 3D galactic coordinates', () => {
+  it('registers all 17 deep-sky landmarks with finite 3D galactic coordinates', () => {
     const registry = new CelestialRegistry();
     registry.update(new Date('2026-12-30T12:00:00Z'));
 
     const nebulae = registry.getNebulae();
     expect(nebulae).toHaveLength(NEBULA_DEFS.length);
-    expect(nebulae).toHaveLength(12);
+    expect(nebulae).toHaveLength(17);
 
     const ids = nebulae.map((n) => n.def.id);
     expect(ids).toEqual(
@@ -68,6 +68,11 @@ describe('Unified full-screen ASCII lens, Gargantua black hole, and 3D galaxy vi
         'omega-centauri',
         'hercules-m13',
         'andromeda-m31',
+        'triangulum-m33',
+        'lmc',
+        'smc',
+        'sombrero-m104',
+        'whirlpool-m51',
       ]),
     );
 

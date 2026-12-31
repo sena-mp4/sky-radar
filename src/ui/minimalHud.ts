@@ -123,7 +123,7 @@ function formatUtcShort(d: Date): string {
 }
 
 function tabForKind(kind: CelestialKind): AtlasTabId {
-  if (kind === 'planet') return 'solar';
+  if (kind === 'planet' || kind === 'comet' || kind === 'spacecraft') return 'solar';
   if (kind === 'moon' || kind === 'dwarf') return 'moons-dwarfs';
   if (kind === 'exoplanet' || kind === 'star') return 'exoplanets-stars';
   return 'deep-space';

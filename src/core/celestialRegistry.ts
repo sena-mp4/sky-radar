@@ -33,6 +33,7 @@ export type CelestialKind =
   | 'moon'
   | 'exoplanet'
   | 'spacecraft'
+  | 'comet'
   | 'asteroid';
 
 export type SurfaceArchetype =
@@ -67,6 +68,7 @@ export interface CelestialBodyDef {
   blackHoleKind?: 'supermassive' | 'stellar';
   isPulsar?: boolean;
   deepSkyKind?: DeepSkyKind;
+  galaxyArchetype?: GalaxyArchetype;
 }
 
 export interface CelestialBodyState {
@@ -117,6 +119,8 @@ export const GALACTIC_CENTER_WORLD_POS: Vec3D = scaleVec3(
   galacticLyToWorldKm(GALAXY_SUN_DISTANCE_LY),
 );
 
+export type GalaxyArchetype = 'spiral' | 'open-spiral' | 'irregular' | 'edge-on' | 'interacting';
+
 export interface NebulaDef {
   id: string;
   name: string;
@@ -130,12 +134,16 @@ export interface NebulaDef {
   description: string;
   worldPos: Vec3D;
   deepSkyKind: DeepSkyKind;
+  galaxyArchetype?: GalaxyArchetype;
 }
 
-const M31_WORLD_POS: Vec3D = addVec3(
-  GALACTIC_CENTER_WORLD_POS,
-  scaleVec3(raDecToUnitVec(10.6847, 41.2688), galacticLyToWorldKm(98_000)),
-);
+const placeGalactic = (raDeg: number, decDeg: number, distanceLy: number): Vec3D =>
+  addVec3(
+    GALACTIC_CENTER_WORLD_POS,
+    scaleVec3(raDecToUnitVec(raDeg, decDeg), galacticLyToWorldKm(distanceLy)),
+  );
+
+const M31_WORLD_POS: Vec3D = placeGalactic(10.6847, 41.2688, 2_540_000);
 
 export const NEBULA_DEFS: readonly NebulaDef[] = [
   // 8 Volumetric Emission & Planetary Nebulae
@@ -294,21 +302,104 @@ export const NEBULA_DEFS: readonly NebulaDef[] = [
     worldPos: scaleVec3(raDecToUnitVec(250.4235, 36.4613), galacticLyToWorldKm(22_200)),
     deepSkyKind: 'cluster',
   },
-  // Grand Extragalactic Landmark near outer rim
+  // 6 Explorable Extragalactic Local Group 3D Galaxies
   {
     id: 'andromeda-m31',
     name: 'Andromeda Galaxy (M31)',
     raDeg: 10.6847,
     decDeg: 41.2688,
-    distanceLy: 98_000,
-    radiusKm: 1.9e11,
+    distanceLy: 2_540_000,
+    radiusKm: 3.1e11,
     coreColor: '#ffdfa8',
     outerColor: '#4868a6',
     accentColor: '#c4e0ff',
-    description: 'Neighboring spiral galaxy beacon (2.54M ly, mapped at the outer rim).',
+    description: 'Grand tilted barred spiral neighbor (2.54M ly) with golden bulge & dust lanes.',
     worldPos: M31_WORLD_POS,
     deepSkyKind: 'galaxy',
+    galaxyArchetype: 'spiral',
   },
+  {
+    id: 'triangulum-m33',
+    name: 'Triangulum Galaxy (M33)',
+    raDeg: 23.4621,
+    decDeg: 30.6599,
+    distanceLy: 2_730_000,
+    radiusKm: 2.3e11,
+    coreColor: '#d9ecff',
+    outerColor: '#4c88d8',
+    accentColor: '#9be0ff',
+    description: 'Blue-white open-arm spiral galaxy in the Local Group (2.73M ly).',
+    worldPos: placeGalactic(23.4621, 30.6599, 2_730_000),
+    deepSkyKind: 'galaxy',
+    galaxyArchetype: 'open-spiral',
+  },
+  {
+    id: 'lmc',
+    name: 'Large Magellanic Cloud',
+    raDeg: 80.8942,
+    decDeg: -69.7561,
+    distanceLy: 163_000,
+    radiusKm: 1.9e11,
+    coreColor: '#ffebf0',
+    outerColor: '#567dc2',
+    accentColor: '#ff8cb8',
+    description: 'Luminous irregular satellite galaxy of the Milky Way (163k ly).',
+    worldPos: placeGalactic(80.8942, -69.7561, 163_000),
+    deepSkyKind: 'galaxy',
+    galaxyArchetype: 'irregular',
+  },
+  {
+    id: 'smc',
+    name: 'Small Magellanic Cloud',
+    raDeg: 13.1583,
+    decDeg: -72.8003,
+    distanceLy: 200_000,
+    radiusKm: 1.5e11,
+    coreColor: '#e8efff',
+    outerColor: '#4c6fa8',
+    accentColor: '#b8dcff',
+    description: 'Companion irregular dwarf galaxy bridged by the Magellanic Stream (200k ly).',
+    worldPos: placeGalactic(13.1583, -72.8003, 200_000),
+    deepSkyKind: 'galaxy',
+    galaxyArchetype: 'irregular',
+  },
+  {
+    id: 'sombrero-m104',
+    name: 'Sombrero Galaxy (M104)',
+    raDeg: 189.9976,
+    decDeg: -11.6231,
+    distanceLy: 2_850_000,
+    radiusKm: 2.7e11,
+    coreColor: '#ffe7b3',
+    outerColor: '#5c4b3a',
+    accentColor: '#ffd28a',
+    description: 'Edge-on blazing bulge encircled by a razor-sharp dark equatorial dust ring (31M ly true).',
+    worldPos: placeGalactic(189.9976, -11.6231, 2_850_000),
+    deepSkyKind: 'galaxy',
+    galaxyArchetype: 'edge-on',
+  },
+  {
+    id: 'whirlpool-m51',
+    name: 'Whirlpool Galaxy (M51)',
+    raDeg: 202.4696,
+    decDeg: 47.1953,
+    distanceLy: 3_020_000,
+    radiusKm: 2.8e11,
+    coreColor: '#ffdfb8',
+    outerColor: '#5278c4',
+    accentColor: '#ff82ab',
+    description: 'Interacting dual-core grand-design spiral with luminous tidal bridge (23M ly true).',
+    worldPos: placeGalactic(202.4696, 47.1953, 3_020_000),
+    deepSkyKind: 'galaxy',
+    galaxyArchetype: 'interacting',
+  },
+];
+
+/** 3 Iconic Dynamic Comets with sweeping solar-repelled dual ion & dust tails. */
+export const COMET_ORBITS: readonly KeplerOrbitSpec[] = [
+  { id: 'comet-halley', parentId: 'sun', semiMajorKm: 1.95 * KM_PER_AU, eccentricity: 0.58, periodDays: 3_200, inclinationDeg: 22.0, phaseOffsetRad: 0.65 },
+  { id: 'comet-hale-bopp', parentId: 'sun', semiMajorKm: 3.15 * KM_PER_AU, eccentricity: 0.52, periodDays: 5_400, inclinationDeg: 34.0, phaseOffsetRad: 2.45 },
+  { id: 'comet-neowise', parentId: 'sun', semiMajorKm: 1.38 * KM_PER_AU, eccentricity: 0.48, periodDays: 2_100, inclinationDeg: -26.5, phaseOffsetRad: 4.35 },
 ];
 
 export interface KeplerOrbitSpec {
@@ -386,6 +477,13 @@ export const ICONIC_STAR_PLACEMENTS: readonly StarPlacement[] = [
   placeStar('crab-pulsar', 83.6331, 22.0145, 6_500),
   placeStar('alpha-centauri', 219.902, -60.834, 4.37),
   placeStar('proxima-centauri', 217.429, -62.679, 4.24),
+  placeStar('tau-ceti', 26.017, -15.937, 11.9),
+  placeStar('trappist-1', 346.622, -5.041, 40.66),
+  placeStar('55-cancri', 133.149, 28.331, 41.0),
+  placeStar('51-pegasi', 344.367, 20.769, 50.6),
+  placeStar('hd-189733', 300.182, 22.711, 64.5),
+  placeStar('k2-18', 172.56, 7.588, 124),
+  placeStar('kepler-186', 298.653, 43.955, 582),
   placeStar('sirius-a', 101.287, -16.716, 8.6),
   placeStar('vega', 279.234, 38.784, 25.04),
   placeStar('arcturus', 213.915, 19.182, 36.7),
@@ -397,6 +495,32 @@ export const ICONIC_STAR_PLACEMENTS: readonly StarPlacement[] = [
   placeStar('deneb', 310.358, 45.28, 2_615),
   placeStar('vy-canis-majoris', 110.743, -25.768, 3_840),
   placeStar('eta-carinae', 161.265, -59.685, 7_500),
+];
+
+export interface ExoplanetOrbitSpec {
+  id: string;
+  hostId: string;
+  orbitRadiusKm: number;
+  periodDays: number;
+  inclinationDeg: number;
+  phaseOffsetRad: number;
+}
+
+/**
+ * Real navigable mini-star-system orbits around each exoplanet host star
+ * (scaled clearly outside host photospheres for silky close-up system exploration).
+ */
+export const EXOPLANET_ORBITS: readonly ExoplanetOrbitSpec[] = [
+  { id: 'proxima-b', hostId: 'proxima-centauri', orbitRadiusKm: 3.4e9, periodDays: 11.2, inclinationDeg: 3.0, phaseOffsetRad: 0.9 },
+  { id: 'trappist-1b', hostId: 'trappist-1', orbitRadiusKm: 2.3e9, periodDays: 1.51, inclinationDeg: 1.2, phaseOffsetRad: 0.2 },
+  { id: 'trappist-1d', hostId: 'trappist-1', orbitRadiusKm: 3.8e9, periodDays: 4.05, inclinationDeg: 2.0, phaseOffsetRad: 1.8 },
+  { id: 'trappist-1e', hostId: 'trappist-1', orbitRadiusKm: 5.5e9, periodDays: 6.10, inclinationDeg: 1.5, phaseOffsetRad: 3.4 },
+  { id: 'trappist-1f', hostId: 'trappist-1', orbitRadiusKm: 7.4e9, periodDays: 9.21, inclinationDeg: 2.5, phaseOffsetRad: 5.0 },
+  { id: 'kepler-186f', hostId: 'kepler-186', orbitRadiusKm: 4.8e9, periodDays: 129.9, inclinationDeg: 4.0, phaseOffsetRad: 1.1 },
+  { id: '55-cancri-e', hostId: '55-cancri', orbitRadiusKm: 3.2e9, periodDays: 0.74, inclinationDeg: 2.5, phaseOffsetRad: 2.2 },
+  { id: 'hd-189733-b', hostId: 'hd-189733', orbitRadiusKm: 4.1e9, periodDays: 2.22, inclinationDeg: 1.8, phaseOffsetRad: 0.6 },
+  { id: 'k2-18-b', hostId: 'k2-18', orbitRadiusKm: 4.6e9, periodDays: 32.9, inclinationDeg: 3.2, phaseOffsetRad: 4.1 },
+  { id: '51-pegasi-b', hostId: '51-pegasi', orbitRadiusKm: 4.9e9, periodDays: 4.23, inclinationDeg: 2.0, phaseOffsetRad: 3.0 },
 ];
 
 export interface ExoplanetPlacement {
@@ -433,9 +557,11 @@ export const EXOPLANET_PLACEMENTS: readonly ExoplanetPlacement[] = [
 ];
 
 const DWARF_ORBIT_MAP = new Map<string, KeplerOrbitSpec>(DWARF_PLANET_ORBITS.map((o) => [o.id, o]));
+const COMET_ORBIT_MAP = new Map<string, KeplerOrbitSpec>(COMET_ORBITS.map((o) => [o.id, o]));
 const MOON_ORBIT_MAP = new Map<string, GalileanMoonOrbit>(MAJOR_MOON_ORBITS.map((m) => [m.id, m]));
 const STAR_POS_MAP = new Map<string, StarPlacement>(ICONIC_STAR_PLACEMENTS.map((s) => [s.id, s]));
 const EXO_POS_MAP = new Map<string, ExoplanetPlacement>(EXOPLANET_PLACEMENTS.map((e) => [e.id, e]));
+const EXO_ORBIT_MAP = new Map<string, ExoplanetOrbitSpec>(EXOPLANET_ORBITS.map((o) => [o.id, o]));
 const NEBULA_DEF_MAP = new Map<string, NebulaDef>(NEBULA_DEFS.map((n) => [n.id, n]));
 
 const STATIC_BODIES: readonly CelestialBodyDef[] = [
@@ -664,7 +790,69 @@ const STATIC_BODIES: readonly CelestialBodyDef[] = [
     defaultAltitudeFactor: 3.9, description: 'Pluto’s massive tidally locked companion forming a binary pair.',
     archetype: 'rocky-cratered',
   },
-  // 15 Iconic Stars & Exotic Objects (Cygnus X-1, Crab Pulsar, Giants, Neighbors)
+  // 3 Iconic Living Comets
+  {
+    id: 'comet-halley', name: 'Halley’s Comet (1P)', kind: 'comet', parentId: 'sun', radiusKm: 24,
+    color: '#9ee8ff', orbitColor: '#3f6f85', axialTiltDeg: 18, rotationPeriodHours: 52.8,
+    defaultAltitudeFactor: 10.5, description: 'Periodic icy comet (15 km real nucleus) trailing twin blue ion & golden dust tails.',
+    archetype: 'icy-fractured',
+  },
+  {
+    id: 'comet-hale-bopp', name: 'Comet Hale-Bopp', kind: 'comet', parentId: 'sun', radiusKm: 34,
+    color: '#c2f0ff', orbitColor: '#486c82', axialTiltDeg: 24, rotationPeriodHours: 11.4,
+    defaultAltitudeFactor: 10.5, description: 'Great Comet of 1997 (60 km real nucleus) blazing across the Solar System.',
+    archetype: 'icy-fractured',
+  },
+  {
+    id: 'comet-neowise', name: 'Comet NEOWISE', kind: 'comet', parentId: 'sun', radiusKm: 18,
+    color: '#ffe0a8', orbitColor: '#755c3a', axialTiltDeg: 12, rotationPeriodHours: 7.5,
+    defaultAltitudeFactor: 10.5, description: 'Retrograde long-period comet (C/2020 F3) crowned by sweeping sodium-gold dust tail.',
+    archetype: 'icy-fractured',
+  },
+  // 15+7 Iconic Stars, Exoplanet Host Systems & Exotic Objects (Cygnus X-1, Crab Pulsar, TRAPPIST-1, Giants, Neighbors)
+  {
+    id: 'tau-ceti', name: 'Tau Ceti', kind: 'star', parentId: 'sgr-a', radiusKm: 6.2e8,
+    color: '#ffe2ad', orbitColor: '#6d5e3e', axialTiltDeg: 0, rotationPeriodHours: 816,
+    defaultAltitudeFactor: 5.5, description: 'Nearby Sun-like G8.5V star surrounded by a rich dusty debris disc (11.9 ly).',
+    hostDistanceLy: 11.9, spectralClass: 'G8.5V',
+  },
+  {
+    id: 'trappist-1', name: 'TRAPPIST-1', kind: 'star', parentId: 'sgr-a', radiusKm: 3.1e8,
+    color: '#ff6a42', orbitColor: '#783424', axialTiltDeg: 0, rotationPeriodHours: 79,
+    defaultAltitudeFactor: 22.0, description: 'Ultra-cool M8V dwarf hosting 7 resonant rocky worlds (4 modeled live, 40.7 ly).',
+    hostDistanceLy: 40.66, spectralClass: 'M8V',
+  },
+  {
+    id: '55-cancri', name: '55 Cancri A', kind: 'star', parentId: 'sgr-a', radiusKm: 7.2e8,
+    color: '#ffd68a', orbitColor: '#6e5836', axialTiltDeg: 0, rotationPeriodHours: 1020,
+    defaultAltitudeFactor: 10.5, description: 'Orange-yellow G8V star system hosting molten lava super-Earth 55 Cancri e (41 ly).',
+    hostDistanceLy: 41.0, spectralClass: 'G8V',
+  },
+  {
+    id: '51-pegasi', name: '51 Pegasi', kind: 'star', parentId: 'sgr-a', radiusKm: 8.6e8,
+    color: '#ffe4a8', orbitColor: '#6e5f3e', axialTiltDeg: 0, rotationPeriodHours: 528,
+    defaultAltitudeFactor: 11.0, description: 'Sun-like host of the first exoplanet ever discovered around a main-sequence star (50.6 ly).',
+    hostDistanceLy: 50.6, spectralClass: 'G2.5IV',
+  },
+  {
+    id: 'hd-189733', name: 'HD 189733', kind: 'star', parentId: 'sgr-a', radiusKm: 5.9e8,
+    color: '#ffbe78', orbitColor: '#735032', axialTiltDeg: 0, rotationPeriodHours: 288,
+    defaultAltitudeFactor: 11.5, description: 'Active orange K-dwarf illuminated by deep cobalt hot Jupiter HD 189733 b (64.5 ly).',
+    hostDistanceLy: 64.5, spectralClass: 'K1.5V',
+  },
+  {
+    id: 'k2-18', name: 'K2-18', kind: 'star', parentId: 'sgr-a', radiusKm: 4.3e8,
+    color: '#ff8a5c', orbitColor: '#753f2c', axialTiltDeg: 0, rotationPeriodHours: 950,
+    defaultAltitudeFactor: 14.0, description: 'Red dwarf host of the temperate Hycean ocean candidate K2-18 b (124 ly).',
+    hostDistanceLy: 124, spectralClass: 'M2.5V',
+  },
+  {
+    id: 'kepler-186', name: 'Kepler-186', kind: 'star', parentId: 'sgr-a', radiusKm: 4.8e8,
+    color: '#ff8454', orbitColor: '#753b29', axialTiltDeg: 0, rotationPeriodHours: 808,
+    defaultAltitudeFactor: 14.0, description: 'Red dwarf hosting Earth-sized habitable-zone world Kepler-186f (582 ly).',
+    hostDistanceLy: 582, spectralClass: 'M1V',
+  },
+  // Original 15 Iconic Stars & Exotic Objects (Cygnus X-1, Crab Pulsar, Giants, Neighbors)
   {
     id: 'cygnus-x1', name: 'Cygnus X-1', kind: 'star', parentId: 'sgr-a', radiusKm: 1.4e9,
     color: '#9ad8ff', orbitColor: '#3f6d94', axialTiltDeg: 18, rotationPeriodHours: 0,
@@ -763,31 +951,31 @@ const STATIC_BODIES: readonly CelestialBodyDef[] = [
     archetype: 'martian-canyon', hostDistanceLy: 4.24,
   },
   {
-    id: 'trappist-1b', name: 'TRAPPIST-1b', kind: 'exoplanet', parentId: 'sgr-a', radiusKm: 7_110,
+    id: 'trappist-1b', name: 'TRAPPIST-1b', kind: 'exoplanet', parentId: 'trappist-1', radiusKm: 7_110,
     color: '#c76e4b', orbitColor: '#6b3e2e', axialTiltDeg: 1, rotationPeriodHours: 36.2,
     defaultAltitudeFactor: 3.1, description: 'Scorched innermost rocky planet in the TRAPPIST-1 resonance chain.',
     archetype: 'volcanic-lava', hostDistanceLy: 40.66,
   },
   {
-    id: 'trappist-1d', name: 'TRAPPIST-1d', kind: 'exoplanet', parentId: 'sgr-a', radiusKm: 4_960,
+    id: 'trappist-1d', name: 'TRAPPIST-1d', kind: 'exoplanet', parentId: 'trappist-1', radiusKm: 4_960,
     color: '#a89a87', orbitColor: '#5c5448', axialTiltDeg: 2, rotationPeriodHours: 97.2,
     defaultAltitudeFactor: 3.2, description: 'Sub-Earth twilight world skirting the inner habitable edge.',
     archetype: 'rocky-cratered', hostDistanceLy: 40.66,
   },
   {
-    id: 'trappist-1e', name: 'TRAPPIST-1e', kind: 'exoplanet', parentId: 'sgr-a', radiusKm: 5_860,
+    id: 'trappist-1e', name: 'TRAPPIST-1e', kind: 'exoplanet', parentId: 'trappist-1', radiusKm: 5_860,
     color: '#5fa8c9', orbitColor: '#36586e', axialTiltDeg: 3, rotationPeriodHours: 146.4,
     defaultAltitudeFactor: 3.0, description: 'Temperate Earth-sized ocean world in the TRAPPIST-1 chain (40.7 ly).',
     archetype: 'hycean-ocean', hostDistanceLy: 40.66,
   },
   {
-    id: 'trappist-1f', name: 'TRAPPIST-1f', kind: 'exoplanet', parentId: 'sgr-a', radiusKm: 6_650,
+    id: 'trappist-1f', name: 'TRAPPIST-1f', kind: 'exoplanet', parentId: 'trappist-1', radiusKm: 6_650,
     color: '#b8d8e8', orbitColor: '#486070', axialTiltDeg: 2, rotationPeriodHours: 220.8,
     defaultAltitudeFactor: 3.1, description: 'Glacial ocean-ice world in outer TRAPPIST-1 habitable zone.',
     archetype: 'icy-fractured', hostDistanceLy: 40.66,
   },
   {
-    id: 'kepler-186f', name: 'Kepler-186f', kind: 'exoplanet', parentId: 'sgr-a', radiusKm: 7_450,
+    id: 'kepler-186f', name: 'Kepler-186f', kind: 'exoplanet', parentId: 'kepler-186', radiusKm: 7_450,
     color: '#ba634f', orbitColor: '#663c33', axialTiltDeg: 14, rotationPeriodHours: 312.0,
     defaultAltitudeFactor: 3.1, description: 'Crimson-lit habitable-zone super-Earth around an M-dwarf (582 ly).',
     archetype: 'martian-canyon', hostDistanceLy: 582,
@@ -805,25 +993,25 @@ const STATIC_BODIES: readonly CelestialBodyDef[] = [
     archetype: 'hycean-ocean', hostDistanceLy: 635,
   },
   {
-    id: '55-cancri-e', name: '55 Cancri e', kind: 'exoplanet', parentId: 'sgr-a', radiusKm: 11_950,
+    id: '55-cancri-e', name: '55 Cancri e', kind: 'exoplanet', parentId: '55-cancri', radiusKm: 11_950,
     color: '#ff7d38', orbitColor: '#7a3d1f', axialTiltDeg: 0, rotationPeriodHours: 17.7,
     defaultAltitudeFactor: 3.1, description: 'Ultra-hot tidally locked lava super-Earth glowing with magma (41 ly).',
     archetype: 'volcanic-lava', hostDistanceLy: 41.0,
   },
   {
-    id: 'hd-189733-b', name: 'HD 189733 b', kind: 'exoplanet', parentId: 'sgr-a', radiusKm: 80_000,
+    id: 'hd-189733-b', name: 'HD 189733 b', kind: 'exoplanet', parentId: 'hd-189733', radiusKm: 80_000,
     color: '#3f76d8', orbitColor: '#294885', axialTiltDeg: 1.5, rotationPeriodHours: 53.3,
     defaultAltitudeFactor: 3.5, description: 'Deep cobalt hot Jupiter swept by supersonic silicate glass rain (64.5 ly).',
     archetype: 'gas-banded', hostDistanceLy: 64.5,
   },
   {
-    id: 'k2-18-b', name: 'K2-18 b', kind: 'exoplanet', parentId: 'sgr-a', radiusKm: 16_600,
+    id: 'k2-18-b', name: 'K2-18 b', kind: 'exoplanet', parentId: 'k2-18', radiusKm: 16_600,
     color: '#4c9eb8', orbitColor: '#2c5b6b', axialTiltDeg: 8, rotationPeriodHours: 48.0,
     defaultAltitudeFactor: 3.3, description: 'Hycean candidate world shrouded in hydrogen atmosphere over global seas (124 ly).',
     archetype: 'hycean-ocean', hostDistanceLy: 124,
   },
   {
-    id: '51-pegasi-b', name: '51 Pegasi b', kind: 'exoplanet', parentId: 'sgr-a', radiusKm: 135_000,
+    id: '51-pegasi-b', name: '51 Pegasi b', kind: 'exoplanet', parentId: '51-pegasi', radiusKm: 135_000,
     color: '#d99e57', orbitColor: '#6e522e', axialTiltDeg: 4, rotationPeriodHours: 101.5,
     defaultAltitudeFactor: 3.6, description: 'First discovered exoplanet orbiting a Sun-like star (50.6 ly).',
     archetype: 'gas-banded', hostDistanceLy: 50.6,
@@ -846,7 +1034,7 @@ const STATIC_BODIES: readonly CelestialBodyDef[] = [
     color: '#9be7ff', orbitColor: '#4c7b88', axialTiltDeg: 0, rotationPeriodHours: 1.54,
     defaultAltitudeFactor: 120, description: 'International Space Station in low Earth orbit (~420 km).',
   },
-  // 12 Deep-Sky Landmarks (8 Nebulae, 3 Star Clusters, Andromeda M31)
+  // Deep-Sky Landmarks (8 Nebulae, 3 Star Clusters, 6 Explorable Local Group Galaxies)
   ...NEBULA_DEFS.map((n): CelestialBodyDef => ({
     id: n.id,
     name: n.name,
@@ -857,10 +1045,11 @@ const STATIC_BODIES: readonly CelestialBodyDef[] = [
     orbitColor: n.outerColor,
     axialTiltDeg: 0,
     rotationPeriodHours: 0,
-    defaultAltitudeFactor: n.deepSkyKind === 'galaxy' ? 2.4 : n.deepSkyKind === 'cluster' ? 1.1 : 0.72,
+    defaultAltitudeFactor: n.deepSkyKind === 'galaxy' ? 2.3 : n.deepSkyKind === 'cluster' ? 1.1 : 0.72,
     description: n.description,
     hostDistanceLy: n.distanceLy,
     deepSkyKind: n.deepSkyKind,
+    galaxyArchetype: n.galaxyArchetype,
   })),
 ];
 
@@ -1009,6 +1198,14 @@ export class CelestialRegistry {
     return this.getAllBodies().filter((b) => b.def.kind === 'nebula');
   }
 
+  public getGalaxies(): CelestialBodyState[] {
+    return this.getAllBodies().filter((b) => b.def.deepSkyKind === 'galaxy');
+  }
+
+  public getComets(): CelestialBodyState[] {
+    return this.getAllBodies().filter((b) => b.def.kind === 'comet');
+  }
+
   public getByKind(kind: CelestialKind): CelestialBodyState[] {
     return this.getAllBodies().filter((b) => b.def.kind === kind);
   }
@@ -1033,8 +1230,10 @@ export class CelestialRegistry {
 
       const nebDef = NEBULA_DEF_MAP.get(def.id);
       const dwarfOrbit = DWARF_ORBIT_MAP.get(def.id);
+      const cometOrbit = COMET_ORBIT_MAP.get(def.id);
       const moonOrbit = MOON_ORBIT_MAP.get(def.id);
       const starPlace = STAR_POS_MAP.get(def.id);
+      const exoOrbit = EXO_ORBIT_MAP.get(def.id);
       const exoPlace = EXO_POS_MAP.get(def.id);
 
       if (def.id === 'sgr-a') {
@@ -1043,8 +1242,24 @@ export class CelestialRegistry {
         worldPos = { ...nebDef.worldPos };
       } else if (starPlace) {
         worldPos = { ...starPlace.worldPos };
+      } else if (exoOrbit) {
+        const host = STAR_POS_MAP.get(exoOrbit.hostId);
+        const hostPos = host?.worldPos ?? { x: 0, y: 0, z: 0 };
+        const angle =
+          exoOrbit.phaseOffsetRad + (daysSinceEpoch / exoOrbit.periodDays) * Math.PI * 2;
+        const incl = exoOrbit.inclinationDeg * DEG2RAD;
+        const r = exoOrbit.orbitRadiusKm;
+        worldPos = addVec3(hostPos, {
+          x: Math.cos(angle) * r,
+          y: Math.sin(angle) * Math.sin(incl) * r,
+          z: Math.sin(angle) * Math.cos(incl) * r,
+        });
+        orbitRadiusKm = r;
       } else if (exoPlace) {
         worldPos = { ...exoPlace.worldPos };
+      } else if (cometOrbit) {
+        worldPos = solveKeplerPos(cometOrbit, daysSinceEpoch);
+        orbitRadiusKm = Math.hypot(worldPos.x, worldPos.y, worldPos.z);
       } else if (def.id === 'sun') {
         worldPos = { x: 0, y: 0, z: 0 };
       } else if (def.id === 'moon') {

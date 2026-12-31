@@ -179,6 +179,8 @@ export class OrbitalTrafficLayer implements UniverseSceneLayer {
     let idx = 0;
     for (const st of this.latestStates.values()) {
       if (idx >= MAX_ACTIVE_SATELLITES) break;
+      // Full procedural 3D ISS mesh is rendered by SolarLayer (avoid duplicate dot overlay)
+      if (st.id === 'iss') continue;
       const rel = worldToCameraRelative(st.worldPosKm, camPos);
       const dist = Math.hypot(rel.x, rel.y, rel.z);
       const isSelected = st.id === this.selectedSatelliteId;

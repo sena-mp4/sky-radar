@@ -88,7 +88,7 @@ export interface CameraRigOptions {
 const MAX_PITCH_RAD = (85 * Math.PI) / 180;
 const MAX_TILT_RAD = (64 * Math.PI) / 180;
 const HORIZON_LOCK_TILT_RAD = (48 * Math.PI) / 180;
-const DEFAULT_MAX_DISTANCE_KM = 3.1e12;
+const DEFAULT_MAX_DISTANCE_KM = 6.8e12;
 const BOUNDARY_SOFT_RATIO = 0.94;
 const BOUNDARY_ALERT_RATIO = 0.88;
 const BOUNDARY_HARD_RATIO = 0.995;

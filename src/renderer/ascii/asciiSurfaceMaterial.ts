@@ -110,6 +110,8 @@ export interface AsciiSurfaceOptions {
   opacity?: number;
   depthWrite?: boolean;
   side?: THREE.Side;
+  displaceMars?: boolean;
+  shadowFill?: number;
 }
 
 export interface AsciiSurfaceHandle {
@@ -145,6 +147,8 @@ export interface AsciiSurfaceHandle {
     uCellBgFill: { value: number };
     uOpacity: { value: number };
     uMaxLuminance: { value: number };
+    uDisplaceMars: { value: number };
+    uShadowFill: { value: number };
   };
 }
 
@@ -152,17 +156,69 @@ const ASCII_SURFACE_VERT = /* glsl */ `
 #include <common>
 #include <logdepthbuf_pars_vertex>
 
+uniform float uDisplaceMars;
+
 varying vec2 vUv;
 varying vec3 vWorldNormal;
 varying vec3 vWorldPos;
 varying vec3 vLocalDir;
+varying float vMarsRelief;
 
 void main() {
   vUv = uv;
-  vLocalDir = normalize(position);
-  vec4 worldPos = modelMatrix * vec4(position, 1.0);
+  vec3 pDir = normalize(position);
+  vLocalDir = pDir;
+
+  vec3 displaced = position;
+  vec3 modNormal = normal;
+  float relief = 0.0;
+
+  if (uDisplaceMars > 0.5) {
+    // 1. Olympus Mons giant shield volcano (18.65°N, -133.8°W / 226.2°E)
+    vec3 olympusDir = normalize(vec3(-0.6558, 0.3198, 0.6839));
+    float dOlympus = acos(clamp(dot(pDir, olympusDir), -1.0, 1.0));
+    float shield = exp(-pow(dOlympus / 0.145, 2.2));
+    float flank = exp(-pow(dOlympus / 0.24, 1.8)) * 0.35;
+    float caldera = exp(-pow(dOlympus / 0.026, 2.0)) * 0.36;
+    float olympusH = (shield * 0.072 + flank * 0.028 - caldera * 0.024);
+
+    // 2. Tharsis Montes ridge line just SE of Olympus Mons
+    vec3 tharsisDir = normalize(vec3(-0.46, 0.08, 0.88));
+    float dTharsis = acos(clamp(dot(pDir, tharsisDir), -1.0, 1.0));
+    float tharsisH = exp(-pow(dTharsis / 0.22, 2.0)) * 0.022;
+
+    // 3. Valles Marineris grand equatorial rift canyon (-13.9°S, -59.2°W / 300.8°E)
+    float lat = asin(clamp(pDir.y, -1.0, 1.0));
+    float lon = atan(-pDir.z, pDir.x);
+    float dLat = lat - (-0.2426); // -13.9°
+    float dLon = lon - (-1.0332); // -59.2°
+    float canyonLen = exp(-pow(dLon / 0.34, 4.0));
+    float canyonWid = exp(-pow(dLat / 0.045, 2.0));
+    float canyonH = -0.044 * canyonLen * canyonWid;
+
+    // 4. Subtle planetary harmonic relief micro-undulation
+    float undul = 0.008 * sin(pDir.x * 13.0) * cos(pDir.z * 11.0) * sin(pDir.y * 9.0);
+
+    relief = olympusH + tharsisH + canyonH + undul;
+    displaced = position * (1.0 + relief);
+
+    // Tilt vertex normal gently outward along Olympus Mons flanks & inward across canyon walls
+    vec3 tOly = pDir - olympusDir * dot(pDir, olympusDir);
+    float tLen = length(tOly);
+    if (tLen > 0.0005 && dOlympus < 0.32) {
+      vec3 slopeDir = tOly / tLen;
+      float slope = (shield * 0.85 - caldera * 1.45) * sign(dOlympus - 0.022);
+      modNormal = normalize(normal - slopeDir * slope * 0.55);
+    }
+    if (canyonLen > 0.1 && abs(dLat) < 0.12) {
+      modNormal = normalize(modNormal + vec3(0.0, dLat > 0.0 ? -1.0 : 1.0, 0.0) * (canyonLen * canyonWid * 0.55));
+    }
+  }
+
+  vMarsRelief = relief;
+  vec4 worldPos = modelMatrix * vec4(displaced, 1.0);
   vWorldPos = worldPos.xyz;
-  vWorldNormal = normalize(mat3(modelMatrix) * normal);
+  vWorldNormal = normalize(mat3(modelMatrix) * modNormal);
 
   gl_Position = projectionMatrix * viewMatrix * worldPos;
   #include <logdepthbuf_vertex>
@@ -203,11 +259,14 @@ uniform float uAmbientFloor;
 uniform float uCellBgFill;
 uniform float uOpacity;
 uniform float uMaxLuminance;
+uniform float uDisplaceMars;
+uniform float uShadowFill;
 
 varying vec2 vUv;
 varying vec3 vWorldNormal;
 varying vec3 vWorldPos;
 varying vec3 vLocalDir;
+varying float vMarsRelief;
 
 ${CELESTIAL_PALETTE_GLSL}
 
@@ -356,16 +415,24 @@ void main() {
   );
   vec3 albedo = uHasMap > 0.5 ? mix(graded, rawSmooth * 1.08, 0.42) : graded;
 
-  // Strict Lambert + sunlit terminator wrap (ZERO ambient wash on dark hemisphere -> pure #030508!)
+  // Subtle Martian relief tint around Olympus Mons summit / Valles Marineris floor
+  if (uDisplaceMars > 0.5) {
+    float ridgeTint = clamp(vMarsRelief * 7.5, -0.35, 0.45);
+    albedo = clamp(albedo * (1.0 + ridgeTint * 0.65) + vec3(0.08, 0.04, 0.02) * max(0.0, ridgeTint), 0.0, 1.0);
+  }
+
+  // Strict Lambert + subtle starlight/silhouette rim so dark-side moons/NEOs/exoplanets remain legible
   float ndotlRaw = dot(N, L);
   float litMask = smoothstep(-0.04, 0.16, ndotlRaw);
   float ndotl = smoothstep(-0.04, 0.92, ndotlRaw);
   float dayLit = max(ndotlRaw, 0.0);
 
-  // Subtle sunlit limb Fresnel & ocean specular glint (strictly zero on unlit hemisphere)
+  // Subtle sunlit limb Fresnel & ocean specular glint
   vec3 H = normalize(L + V);
   float oceanSpec = pow(max(dot(N, H), 0.0), 42.0) * oceanMask * dayLit * 0.62;
-  float rimWrap = pow(1.0 - max(dot(N, V), 0.0), 3.2) * smoothstep(0.02, 0.62, ndotlRaw) * 0.22;
+  float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.2);
+  float rimWrap = fresnel * smoothstep(0.02, 0.62, ndotlRaw) * 0.22;
+  float darkRim = fresnel * (1.0 - litMask) * uShadowFill * 2.1;
   float terminatorBand = exp(-pow((ndotlRaw - 0.02) * 8.0, 2.0));
   vec3 terminatorTint = (uDetectOcean > 0.5 || (uArchetype > 4.5 && uArchetype < 5.5))
     ? vec3(0.68, 0.34, 0.14) * terminatorBand * 0.12
@@ -383,7 +450,8 @@ void main() {
     litRgb *= uMaxLuminance / maxCh;
   }
 
-  vec3 finalColor = mix(VOID_LINEAR, litRgb, litMask);
+  vec3 darkFill = VOID_LINEAR + albedo * uShadowFill + mix(uMidTint, vec3(0.45, 0.62, 0.85), 0.45) * darkRim;
+  vec3 finalColor = mix(darkFill, litRgb, litMask);
 
   // Glowing molten lava fissures (Io, 55 Cancri e, TRAPPIST-1b, WASP-12b) — HDR > 1.0
   if (lavaMask > 0.02) {
@@ -445,6 +513,8 @@ export function createAsciiSurfaceMaterial(options: AsciiSurfaceOptions): AsciiS
     uCellBgFill: { value: tuning.cellBgFill },
     uOpacity: { value: options.opacity ?? 1 },
     uMaxLuminance: { value: tuning.maxLuminance },
+    uDisplaceMars: { value: options.displaceMars ? 1 : 0 },
+    uShadowFill: { value: options.shadowFill ?? 0.032 },
   };
 
   const material = new THREE.ShaderMaterial({

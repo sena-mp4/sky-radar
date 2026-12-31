@@ -1,6 +1,6 @@
 # Sky Radar
 
-A continuous-scale, cinematic 3D space observatory built with **Three.js**, **TypeScript**, **Vite**, `astronomy-engine`, `satellite.js`, `postprocessing`, and `three.quarks` — rendered through a **Unified Full-Screen HDR ASCII Lens** spanning from Earth's atmosphere to Gargantua-class `Sagittarius A*` and Andromeda M31.
+A continuous-scale, cinematic 3D space observatory built with **Three.js**, **TypeScript**, **Vite**, `astronomy-engine`, `satellite.js`, `postprocessing`, and `three.quarks` — rendered through a **Unified Full-Screen HDR ASCII Lens** spanning from Earth's atmosphere and Mars's sculpted `Olympus Mons` to Gargantua-class `Sagittarius A*` and the Local Group (`Andromeda M31`, `Triangulum M33`, `LMC`, `SMC`, `Sombrero M104`, `Whirlpool M51`).
 
 ## Highlights
 
@@ -8,14 +8,14 @@ A continuous-scale, cinematic 3D space observatory built with **Three.js**, **Ty
   - 1-click presets: `Ultra`, `High` (default), `Balanced`, and `Lite` Safe Mode (also triggered directly via `?lite=1`).
   - Live sliders & kill-switches with zero reload: `Render Scale`, `Max DPR`, **Black Hole Raymarch Steps** (`16 / 28 / 48 / 76`), **Milky Way Density** (`setDrawRange`, zero buffer rebuild), HDR Bloom (bypasses `EffectComposer` when bloom + ASCII are both off), Volumetric Nebulae, Star Diffraction Flares, Earth 3D Relief Tiles, Atmosphere & Clouds, `three.quarks` VFX, Auroras / Space Weather, and a live **FPS & Frame-Time** micro-monitor.
 - **4-Tab Options Menu (`O`):** `Graphics & Perf`, `Visual & ASCII`, `Universe & Cam` (with live NOAA `Kp` index & X-ray flare badge), and `Audio & Showcase` (audio buses, Cosmic Tours, Postcard PNG capture, Copy View Link).
-- **Procedural Spatial Soundscape (`src/audio/spaceAudio.ts`):** Pure Web Audio API (zero external downloads) featuring scale-reactive galactic drone, atmospheric entry wind, warp velocity sweep, celestial sonic signatures (`Sagittarius A*`, `Crab Pulsar`, Sun, nebulae, gas giants), and telemetry UI clicks.
-- **`three.quarks` VFX & Live NOAA Space Weather:** Parallax cosmic dust, velocity-stretched warp streaks, atmospheric entry wisps, anti-solar NEO trails, solar flare corona agitation, and polar Aurora curtains on Earth & Jupiter driven by keyless NOAA SWPC feeds.
-- **Spotlight Search (`Ctrl+K` / `/`), Cinema Mode (`H`), Postcard PNG, Cosmic Tours & Shareable Links:** Search across 76+ destinations, NASA NEOs, live satellites, and 10 iconic Earth landmarks; save HUD-free PNG screenshots; launch hands-free showcase tours; restore exact camera/preset states via `#target=...` URL hashes.
+- **Procedural Spatial Soundscape (`src/audio/spaceAudio.ts`):** Pure Web Audio API (zero external downloads) featuring a dreamy melancholic drone through stereo feedback delay/reverb, zero harsh camera-drag wind noise, ultra-soft deep-atmosphere silk (`< 160 km`), and multi-voice destination-tuned harmonic warp/arrival swells.
+- **100% 3D Coverage, Mars Relief, Comets & Living Sky:** Detailed procedural 3D **ISS** with golden double solar-array wings, all 17 moons & 7 dwarf worlds, sculpted Sculta `.glb` NASA NEOs, 3D vertex relief on Mars (`Olympus Mons` & `Valles Marineris`), 3 dynamic comets (`Halley`, `Hale-Bopp`, `NEOWISE`) with solar-repelled dual ion/dust tails, orbiting multi-planet exoplanet host systems (`TRAPPIST-1`, `Proxima Centauri`, `Kepler-186`, `55 Cancri`, `HD 189733`, `K2-18`, `51 Pegasi`, `Tau Ceti`), 6 explorable Local Group galaxies, a 360° Hubble Deep-Field horizon, and pooled shooting stars/solar-wind VFX.
+- **Spotlight Search (`Ctrl+K` / `/`), Cinema Mode (`H`), Postcard PNG, Cosmic Tours & Shareable Links:** Search across 88+ static destinations, NASA NEOs, live satellites, and 15 curated surface landmarks across Earth, Mars (`Olympus Mons`, `Valles Marineris`, `Gale Crater`), and the Moon (`Tycho Crater`, `Sea of Tranquility`).
 
 ## Architecture
 
 - **`src/core/`** — Pure TypeScript simulation (zero Three.js/DOM): `universeScale.ts`, `cameraRig.ts`, `celestialRegistry.ts`, `earthTiles.ts`, `orbitalPropagation.ts`, `preferences.ts`, `spaceWeather.ts`, `viewLink.ts`, `cosmicTours.ts`.
-- **`src/renderer/`** — Sole layer importing Three.js: `universeEngine.ts`, `postFx.ts`, `ascii/`, and `layers/` (`blackHoleMesh.ts`, `galaxyLayer.ts`, `solarLayer.ts`, `earthDetailLayer.ts`, `orbitalTrafficLayer.ts`, `vfxLayer.ts`).
+- **`src/renderer/`** — Sole layer importing Three.js: `universeEngine.ts`, `postFx.ts`, `ascii/`, and `layers/` (`blackHoleMesh.ts`, `issModel.ts`, `galaxyLayer.ts`, `solarLayer.ts`, `earthDetailLayer.ts`, `orbitalTrafficLayer.ts`, `vfxLayer.ts`).
 - **`src/audio/`** — Procedural Web Audio engine (`spaceAudio.ts`).
 - **`src/services/`** — Read-only feeds (`spaceFeeds.ts`, `satelliteFeed.ts`, `spaceWeatherFeed.ts`) with offline fallbacks.
 - **`src/ui/`** — Zero-overlap HUD (`minimalHud.ts`), 4-tab `optionsPanel.ts`, and `spotlightSearch.ts` (strict `createElement` + `textContent`, zero `innerHTML` or inline `style=`).

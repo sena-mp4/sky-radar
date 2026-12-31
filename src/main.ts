@@ -16,7 +16,7 @@ import {
   CosmicClock,
   GALACTIC_CENTER_WORLD_POS,
 } from './core/celestialRegistry';
-import { COSMIC_TOURS, EARTH_LANDMARKS, findEarthLandmark } from './core/cosmicTours';
+import { COSMIC_TOURS, SURFACE_LANDMARKS, findSurfaceLandmark } from './core/cosmicTours';
 import { latLonToSphereUnitVec } from './core/earthTiles';
 import { EARTH_AXIAL_TILT_RAD, getEarthRotationYRad } from './core/orbitalPropagation';
 import {
@@ -156,10 +156,10 @@ function buildSpotlightItems(): SpotlightItem[] {
     kind: 'body',
   }));
 
-  const landmarks: SpotlightItem[] = EARTH_LANDMARKS.map((lm) => ({
+  const landmarks: SpotlightItem[] = SURFACE_LANDMARKS.map((lm) => ({
     id: lm.id,
     name: lm.name,
-    category: 'EARTH LANDMARK',
+    category: lm.category,
     subtitle: `${lm.region} · ${lm.altitudeKm} km`,
     kind: 'landmark',
   }));
@@ -190,6 +190,19 @@ function resolveTarget(id: string): {
   defaultAltFactor: number;
   isSatellite: boolean;
 } | null {
+  if (id === 'iss') {
+    const issBody = registry.getBody('iss');
+    if (issBody) {
+      return {
+        worldPos: issBody.worldPos,
+        radiusKm: 16,
+        name: issBody.def.name,
+        kind: 'spacecraft',
+        defaultAltFactor: 2.9,
+        isSatellite: true,
+      };
+    }
+  }
   const satPos = orbitalLayerRef?.getSatelliteWorldPos(id);
   const satState = orbitalLayerRef?.getSatelliteState(id);
   if (satPos && satState) {
@@ -214,22 +227,29 @@ function resolveTarget(id: string): {
   };
 }
 
-/** Transforms Earth geodetic lat/lon into world-space outward unit vector matching Earth's spin/tilt. */
-function earthLandmarkWorldDir(latDeg: number, lonDeg: number, date: Date): {
-  x: number;
-  y: number;
-  z: number;
-} {
+function surfaceLandmarkWorldDir(
+  bodyId: 'earth' | 'mars' | 'moon',
+  latDeg: number,
+  lonDeg: number,
+  date: Date,
+  axialTiltDeg: number,
+  rotPeriodHours: number,
+): { x: number; y: number; z: number } {
   const local = latLonToSphereUnitVec(latDeg, lonDeg);
-  const rotY = getEarthRotationYRad(date);
+  const rotY =
+    bodyId === 'earth'
+      ? getEarthRotationYRad(date)
+      : rotPeriodHours !== 0
+        ? (((date.getTime() / 3_600_000) / rotPeriodHours) * Math.PI * 2) % (Math.PI * 2)
+        : 0;
   const cosY = Math.cos(rotY);
   const sinY = Math.sin(rotY);
   const rx = local.x * cosY + local.z * sinY;
   const ry = local.y;
   const rz = -local.x * sinY + local.z * cosY;
-  // Apply axial Z tilt (EARTH_AXIAL_TILT_RAD)
-  const cosZ = Math.cos(EARTH_AXIAL_TILT_RAD);
-  const sinZ = Math.sin(EARTH_AXIAL_TILT_RAD);
+  const tiltRad = bodyId === 'earth' ? EARTH_AXIAL_TILT_RAD : (axialTiltDeg * Math.PI) / 180;
+  const cosZ = Math.cos(tiltRad);
+  const sinZ = Math.sin(tiltRad);
   return {
     x: rx * cosZ - ry * sinZ,
     y: rx * sinZ + ry * cosZ,
@@ -237,13 +257,28 @@ function earthLandmarkWorldDir(latDeg: number, lonDeg: number, date: Date): {
   };
 }
 
-function flyToEarthLandmark(landmarkId: string, durationSec = 2.0, altOverrideKm?: number): void {
-  const lm = findEarthLandmark(landmarkId);
-  const earth = registry.getBody('earth');
-  if (!lm || !earth) return;
-  const outDir = earthLandmarkWorldDir(lm.latDeg, lm.lonDeg, clock.getDate());
-  cameraRig.flyToDirection('earth', earth.worldPos, outDir, altOverrideKm ?? lm.altitudeKm, earth.def.radiusKm, durationSec);
-  spaceAudio.playLockChime();
+function flyToSurfaceLandmark(landmarkId: string, durationSec = 2.0, altOverrideKm?: number): void {
+  const lm = findSurfaceLandmark(landmarkId);
+  if (!lm) return;
+  const body = registry.getBody(lm.bodyId);
+  if (!body) return;
+  const outDir = surfaceLandmarkWorldDir(
+    lm.bodyId,
+    lm.latDeg,
+    lm.lonDeg,
+    clock.getDate(),
+    body.def.axialTiltDeg,
+    body.def.rotationPeriodHours,
+  );
+  cameraRig.flyToDirection(
+    lm.bodyId,
+    body.worldPos,
+    outDir,
+    altOverrideKm ?? lm.altitudeKm,
+    body.def.radiusKm,
+    durationSec,
+  );
+  spaceAudio.playLockChime(body.def.kind, body.def.id);
 }
 
 function flyToBody(id: string, userInitiated = true): void {
@@ -252,21 +287,35 @@ function flyToBody(id: string, userInitiated = true): void {
   }
   const target = resolveTarget(id);
   if (!target) return;
-  spaceAudio.playLockChime();
+  const bodyDef = registry.getBody(id)?.def;
+  const isGalaxy =
+    bodyDef?.deepSkyKind === 'galaxy' ||
+    target.name.includes('Galaxy') ||
+    id === 'lmc' ||
+    id === 'smc';
+  spaceAudio.playLockChime(isGalaxy ? 'galaxy' : target.kind, id);
+  if (id === 'iss') {
+    // Frame our detailed procedural 3D ISS clearly above Earth's glowing horizon
+    orbitalLayerRef?.setSelectedSatellite('iss');
+    cameraRig.flyTo('iss', target.worldPos, 46, 16, 1.45);
+    return;
+  }
   if (target.isSatellite) {
     orbitalLayerRef?.setSelectedSatellite(id);
-    cameraRig.flyTo(id, target.worldPos, 240, target.radiusKm, 1.4);
+    cameraRig.flyTo(id, target.worldPos, 180, target.radiusKm, 1.4);
     return;
   }
   const altKm =
     id === 'sgr-a' || id === 'cygnus-x1'
       ? target.radiusKm * 20
-      : id === 'andromeda-m31'
-        ? target.radiusKm * 2.2
-        : target.name.includes('Nebula')
-          ? target.radiusKm * 0.65
-          : Math.max(target.radiusKm * target.defaultAltFactor, 18);
-  cameraRig.flyTo(id, target.worldPos, altKm, target.radiusKm, 1.5);
+      : isGalaxy
+        ? target.radiusKm * 2.25
+        : target.kind === 'comet'
+          ? target.radiusKm * 10.5
+          : target.name.includes('Nebula')
+            ? target.radiusKm * 0.65
+            : Math.max(target.radiusKm * target.defaultAltFactor, 18);
+  cameraRig.flyTo(id, target.worldPos, altKm, target.radiusKm, 1.55);
 }
 
 function startTour(tourId: string): void {
@@ -291,7 +340,7 @@ function stopTour(reason?: string): void {
 
 function launchTourStop(stop: (typeof COSMIC_TOURS)[number]['stops'][number]): void {
   if (stop.landmarkId) {
-    flyToEarthLandmark(stop.landmarkId, stop.flySec, stop.altitudeKm);
+    flyToSurfaceLandmark(stop.landmarkId, stop.flySec, stop.altitudeKm);
     return;
   }
   const target = resolveTarget(stop.targetId);
@@ -365,7 +414,7 @@ const hud = new MinimalHud(hudRoot, {
   onSelectSpotlightItem: (item) => {
     stopTour();
     if (item.kind === 'landmark') {
-      flyToEarthLandmark(item.id, 1.9);
+      flyToSurfaceLandmark(item.id, 1.9);
     } else {
       flyToBody(item.id, true);
     }

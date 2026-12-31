@@ -31,6 +31,23 @@ import type { PickableEntry, SceneFrameContext, UniverseSceneLayer } from '../un
 
 const ATMOSPHERIC_ENTRY_WORLDS = new Set(['earth', 'mars', 'venus', 'titan']);
 const MAX_NEO_TRAILS = 48;
+const MAX_METEORS = 14;
+const MAX_SOLAR_WIND = 36;
+
+interface MeteorSlot {
+  active: boolean;
+  age: number;
+  life: number;
+  cooldown: number;
+  px: number;
+  py: number;
+  pz: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  len: number;
+  hue: 'cyan' | 'gold' | 'ice';
+}
 
 function createSoftParticleTexture(): THREE.CanvasTexture {
   const size = 64;
@@ -68,8 +85,25 @@ export class VfxLayer implements UniverseSceneLayer {
   private readonly neoTrailPositions = new Float32Array(MAX_NEO_TRAILS * 2 * 3);
   private readonly neoTrailColors = new Float32Array(MAX_NEO_TRAILS * 2 * 3);
 
+  // Periodic shooting stars / ambient meteor streaks (camera-relative lightweight pool)
+  private readonly meteorGeo: THREE.BufferGeometry;
+  private readonly meteorMat: THREE.LineBasicMaterial;
+  private readonly meteorLines: THREE.LineSegments;
+  private readonly meteorPositions = new Float32Array(MAX_METEORS * 2 * 3);
+  private readonly meteorColors = new Float32Array(MAX_METEORS * 2 * 3);
+  private readonly meteors: MeteorSlot[] = [];
+
+  // Subtle radial solar-wind stream filaments near the Sun (< 4 AU)
+  private readonly solarWindGeo: THREE.BufferGeometry;
+  private readonly solarWindMat: THREE.LineBasicMaterial;
+  private readonly solarWindLines: THREE.LineSegments;
+  private readonly solarWindPositions = new Float32Array(MAX_SOLAR_WIND * 2 * 3);
+  private readonly solarWindColors = new Float32Array(MAX_SOLAR_WIND * 2 * 3);
+  private readonly solarWindSeeds: Array<{ dirX: number; dirY: number; dirZ: number; phase: number; speed: number }> = [];
+
   private vfxEnabled: boolean;
   private showNeos = true;
+  private qualityBudget = MAX_METEORS;
   private disposed = false;
 
   private readonly tmpDir = new THREE.Vector3();
@@ -231,14 +265,90 @@ export class VfxLayer implements UniverseSceneLayer {
     this.neoTrailLines.renderOrder = 4;
     this.group.add(this.neoTrailLines);
 
+    // 5. Shooting stars / ambient meteor streaks pool
+    for (let i = 0; i < MAX_METEORS; i++) {
+      this.meteors.push({
+        active: false,
+        age: 0,
+        life: 0.9,
+        cooldown: 0.25 + Math.random() * 2.2,
+        px: 0,
+        py: 0,
+        pz: 0,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        len: 4.5,
+        hue: i % 3 === 0 ? 'gold' : i % 2 === 0 ? 'cyan' : 'ice',
+      });
+    }
+    this.meteorGeo = new THREE.BufferGeometry();
+    this.meteorGeo.setAttribute('position', new THREE.BufferAttribute(this.meteorPositions, 3));
+    this.meteorGeo.setAttribute('color', new THREE.BufferAttribute(this.meteorColors, 3));
+    this.meteorGeo.setDrawRange(0, 0);
+    this.meteorMat = new THREE.LineBasicMaterial({
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.88,
+      depthWrite: false,
+      depthTest: false,
+      blending: THREE.AdditiveBlending,
+    });
+    this.meteorLines = new THREE.LineSegments(this.meteorGeo, this.meteorMat);
+    this.meteorLines.frustumCulled = false;
+    this.meteorLines.renderOrder = 11;
+    this.group.add(this.meteorLines);
+
+    // 6. Subtle outward solar-wind streamers drifting radially away from the Sun
+    let sSeed = 2026_12;
+    const rand = (): number => {
+      sSeed = (sSeed * 1664525 + 1013904223) >>> 0;
+      return sSeed / 4294967296;
+    };
+    for (let i = 0; i < MAX_SOLAR_WIND; i++) {
+      const a = rand() * Math.PI * 2;
+      const e = (rand() - 0.5) * 0.65;
+      this.solarWindSeeds.push({
+        dirX: Math.cos(e) * Math.cos(a),
+        dirY: Math.sin(e),
+        dirZ: Math.cos(e) * Math.sin(a),
+        phase: rand(),
+        speed: 0.14 + rand() * 0.22,
+      });
+    }
+    this.solarWindGeo = new THREE.BufferGeometry();
+    this.solarWindGeo.setAttribute('position', new THREE.BufferAttribute(this.solarWindPositions, 3));
+    this.solarWindGeo.setAttribute('color', new THREE.BufferAttribute(this.solarWindColors, 3));
+    this.solarWindGeo.setDrawRange(0, 0);
+    this.solarWindMat = new THREE.LineBasicMaterial({
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.34,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    this.solarWindLines = new THREE.LineSegments(this.solarWindGeo, this.solarWindMat);
+    this.solarWindLines.frustumCulled = false;
+    this.solarWindLines.renderOrder = 3;
+    this.group.add(this.solarWindLines);
+
     this.group.visible = this.vfxEnabled;
   }
 
   public setGraphicsPreferences(prefs: AppPreferences): void {
     this.vfxEnabled = prefs.vfxEnabled;
     this.showNeos = prefs.layers.asteroids;
+    this.qualityBudget =
+      prefs.quality === 'ultra'
+        ? MAX_METEORS
+        : prefs.quality === 'high'
+          ? 9
+          : prefs.quality === 'balanced'
+            ? 4
+            : 0;
     this.group.visible = this.vfxEnabled;
     this.neoTrailLines.visible = this.vfxEnabled && this.showNeos;
+    this.meteorLines.visible = this.vfxEnabled && this.qualityBudget > 0;
   }
 
   public getPickables(): PickableEntry[] {
@@ -286,6 +396,8 @@ export class VfxLayer implements UniverseSceneLayer {
     this.batchRenderer.update(Math.min(0.05, Math.max(0.001, ctx.dtSec)));
 
     this.updateNeoTrails(ctx);
+    this.updateShootingStars(ctx);
+    this.updateSolarWind(ctx);
   }
 
   public dispose(): void {
@@ -301,6 +413,141 @@ export class VfxLayer implements UniverseSceneLayer {
     this.particleTex.dispose();
     this.neoTrailGeo.dispose();
     this.neoTrailMat.dispose();
+    this.meteorGeo.dispose();
+    this.meteorMat.dispose();
+    this.solarWindGeo.dispose();
+    this.solarWindMat.dispose();
+  }
+
+  private updateShootingStars(ctx: SceneFrameContext): void {
+    const budget = this.qualityBudget;
+    if (budget <= 0) {
+      this.meteorGeo.setDrawRange(0, 0);
+      return;
+    }
+    const dt = Math.min(0.05, Math.max(0.001, ctx.dtSec));
+    const { forward, right, up } = ctx.cameraPose;
+    let segIdx = 0;
+
+    for (let i = 0; i < budget; i++) {
+      const m = this.meteors[i];
+      if (!m.active) {
+        m.cooldown -= dt;
+        if (m.cooldown <= 0) {
+          m.active = true;
+          m.age = 0;
+          m.life = 0.55 + Math.random() * 0.75;
+          m.len = 4.2 + Math.random() * 6.5;
+          const distAhead = 28 + Math.random() * 24;
+          const ox = (Math.random() - 0.5) * 44;
+          const oy = (Math.random() - 0.5) * 28;
+          m.px = forward.x * distAhead + right.x * ox + up.x * oy;
+          m.py = forward.y * distAhead + right.y * ox + up.y * oy;
+          m.pz = forward.z * distAhead + right.z * ox + up.z * oy;
+
+          const speed = 28 + Math.random() * 26;
+          const ang = (Math.random() * Math.PI * 2);
+          const dirX = Math.cos(ang) * right.x + Math.sin(ang) * up.x * 0.65 - 0.15 * forward.x;
+          const dirY = Math.cos(ang) * right.y + Math.sin(ang) * up.y * 0.65 - 0.15 * forward.y;
+          const dirZ = Math.cos(ang) * right.z + Math.sin(ang) * up.z * 0.65 - 0.15 * forward.z;
+          const dLen = Math.max(1e-4, Math.hypot(dirX, dirY, dirZ));
+          m.vx = (dirX / dLen) * speed;
+          m.vy = (dirY / dLen) * speed;
+          m.vz = (dirZ / dLen) * speed;
+        }
+        continue;
+      }
+
+      m.age += dt;
+      if (m.age >= m.life) {
+        m.active = false;
+        m.cooldown = 0.85 + Math.random() * 3.8;
+        continue;
+      }
+
+      m.px += m.vx * dt;
+      m.py += m.vy * dt;
+      m.pz += m.vz * dt;
+
+      const t = m.age / m.life;
+      const fade = Math.sin(t * Math.PI);
+      const speedLen = Math.max(1e-4, Math.hypot(m.vx, m.vy, m.vz));
+      const tx = m.px - (m.vx / speedLen) * m.len;
+      const ty = m.py - (m.vy / speedLen) * m.len;
+      const tz = m.pz - (m.vz / speedLen) * m.len;
+
+      const base = segIdx * 6;
+      this.meteorPositions[base] = m.px;
+      this.meteorPositions[base + 1] = m.py;
+      this.meteorPositions[base + 2] = m.pz;
+      this.meteorPositions[base + 3] = tx;
+      this.meteorPositions[base + 4] = ty;
+      this.meteorPositions[base + 5] = tz;
+
+      if (m.hue === 'gold') {
+        this.meteorColors[base] = 1.0 * fade;
+        this.meteorColors[base + 1] = 0.86 * fade;
+        this.meteorColors[base + 2] = 0.54 * fade;
+      } else if (m.hue === 'cyan') {
+        this.meteorColors[base] = 0.62 * fade;
+        this.meteorColors[base + 1] = 0.92 * fade;
+        this.meteorColors[base + 2] = 1.0 * fade;
+      } else {
+        this.meteorColors[base] = 0.94 * fade;
+        this.meteorColors[base + 1] = 0.97 * fade;
+        this.meteorColors[base + 2] = 1.0 * fade;
+      }
+      this.meteorColors[base + 3] = 0.02;
+      this.meteorColors[base + 4] = 0.03;
+      this.meteorColors[base + 5] = 0.06;
+      segIdx++;
+    }
+
+    const pAttr = this.meteorGeo.getAttribute('position') as THREE.BufferAttribute;
+    const cAttr = this.meteorGeo.getAttribute('color') as THREE.BufferAttribute;
+    pAttr.needsUpdate = true;
+    cAttr.needsUpdate = true;
+    this.meteorGeo.setDrawRange(0, segIdx * 2);
+  }
+
+  private updateSolarWind(ctx: SceneFrameContext): void {
+    const camPos = ctx.cameraPose.position;
+    const helioDist = Math.hypot(camPos.x, camPos.y, camPos.z);
+    if (this.qualityBudget <= 0 || helioDist > 6.0e8 || ctx.scaleWeights.galaxy > 0.35) {
+      this.solarWindGeo.setDrawRange(0, 0);
+      return;
+    }
+
+    const sunRel = worldToCameraRelative({ x: 0, y: 0, z: 0 }, camPos);
+    const fade = Math.max(0, Math.min(1, 1 - helioDist / 6.0e8)) * (1 - ctx.scaleWeights.atmosphere * 0.8);
+    let segIdx = 0;
+    for (let i = 0; i < MAX_SOLAR_WIND; i++) {
+      const s = this.solarWindSeeds[i];
+      const u = (ctx.elapsedSec * s.speed + s.phase) % 1.0;
+      const r0 = 8.5e5 + u * 2.2e7;
+      const r1 = r0 + 1.8e6;
+      const base = segIdx * 6;
+      this.solarWindPositions[base] = sunRel.x + s.dirX * r0;
+      this.solarWindPositions[base + 1] = sunRel.y + s.dirY * r0;
+      this.solarWindPositions[base + 2] = sunRel.z + s.dirZ * r0;
+      this.solarWindPositions[base + 3] = sunRel.x + s.dirX * r1;
+      this.solarWindPositions[base + 4] = sunRel.y + s.dirY * r1;
+      this.solarWindPositions[base + 5] = sunRel.z + s.dirZ * r1;
+
+      const alpha = Math.sin(u * Math.PI) * fade;
+      this.solarWindColors[base] = 1.0 * alpha;
+      this.solarWindColors[base + 1] = 0.82 * alpha;
+      this.solarWindColors[base + 2] = 0.44 * alpha;
+      this.solarWindColors[base + 3] = 0.25 * alpha;
+      this.solarWindColors[base + 4] = 0.52 * alpha;
+      this.solarWindColors[base + 5] = 0.85 * alpha;
+      segIdx++;
+    }
+    const pAttr = this.solarWindGeo.getAttribute('position') as THREE.BufferAttribute;
+    const cAttr = this.solarWindGeo.getAttribute('color') as THREE.BufferAttribute;
+    pAttr.needsUpdate = true;
+    cAttr.needsUpdate = true;
+    this.solarWindGeo.setDrawRange(0, segIdx * 2);
   }
 
   private updateNeoTrails(ctx: SceneFrameContext): void {

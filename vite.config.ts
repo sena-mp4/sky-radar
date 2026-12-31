@@ -48,6 +48,11 @@ export default defineConfig({
               priority: 15,
             },
             {
+              name: 'three-quarks',
+              test: /node_modules[\\/]three\.quarks[\\/]/,
+              priority: 12,
+            },
+            {
               name: 'astronomy-engine',
               test: /node_modules[\\/]astronomy-engine[\\/]/,
               priority: 10,

@@ -16,7 +16,9 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { Body, HelioVector } from 'astronomy-engine';
 import {
+  COMET_ORBITS,
   DWARF_PLANET_ORBITS,
+  EXOPLANET_ORBITS,
   MAJOR_MOON_ORBITS,
   type CelestialBodyState,
   type CelestialRegistry,
@@ -46,6 +48,7 @@ import {
   type GlyphAtlasHandle,
 } from '../ascii/glyphAtlas';
 import { createBlackHoleObject, type BlackHoleHandle } from './blackHoleMesh';
+import { createIssModel, type IssModelHandle } from './issModel';
 import type { PickableEntry, SceneFrameContext, UniverseSceneLayer } from '../universeEngine';
 
 const PLANET_TEXTURES: Record<string, string> = {
@@ -275,6 +278,36 @@ void main() {
 }
 `;
 
+const COMET_TAIL_VERT = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_vertex>
+varying vec2 vUv;
+void main() {
+  vUv = uv;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  #include <logdepthbuf_vertex>
+}
+`;
+
+const COMET_TAIL_FRAG = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_fragment>
+uniform float uTime;
+uniform vec3 uColor;
+uniform float uGain;
+varying vec2 vUv;
+void main() {
+  // Cone/cylinder uv.y goes 0 at tip -> 1 at base near nucleus
+  float along = 1.0 - vUv.y;
+  float stream = 0.72 + 0.28 * sin(vUv.x * 25.1327 + uTime * 3.2 - along * 14.0);
+  float radial = smoothstep(0.0, 0.22, along) * pow(max(0.0, 1.0 - along), 1.65);
+  float alpha = radial * stream * uGain;
+  if (alpha < 0.008) discard;
+  gl_FragColor = vec4(uColor * (1.0 + 0.8 * (1.0 - along)) * alpha, alpha);
+  #include <logdepthbuf_fragment>
+}
+`;
+
 const RING_PARTICLE_VERT = /* glsl */ `
 #include <common>
 #include <logdepthbuf_pars_vertex>
@@ -435,6 +468,14 @@ export class SolarLayer implements UniverseSceneLayer {
   private readonly coronaShaders: THREE.ShaderMaterial[] = [];
   private readonly pulsarJetShaders: THREE.ShaderMaterial[] = [];
   private readonly blackHoles = new Map<string, BlackHoleHandle>();
+  private readonly cometTailEntries = new Map<string, {
+    pivot: THREE.Group;
+    ionMat: THREE.ShaderMaterial;
+    dustMat: THREE.ShaderMaterial;
+    coma: THREE.Sprite;
+  }>();
+  private readonly cometOrbitMats: THREE.LineBasicMaterial[] = [];
+  private issModel: IssModelHandle | null = null;
   private readonly atmosphereHandles: Array<{ mesh: THREE.Mesh; handle: AtmosphereHandle }> = [];
   private readonly auroraHandles: Array<{
     hostId: string;
@@ -467,10 +508,11 @@ export class SolarLayer implements UniverseSceneLayer {
   private spaceWeather: SpaceWeatherState = FALLBACK_SPACE_WEATHER;
   private pickables: PickableEntry[] = [];
   private asteroidSignature = '';
-  private externalSatellitesActive = false;
   private disposed = false;
 
   private readonly tmpVec = new THREE.Vector3();
+  private readonly tmpVecB = new THREE.Vector3();
+  private readonly tmpUp = new THREE.Vector3(0, 1, 0);
   private readonly tmpQuat = new THREE.Quaternion();
 
   constructor(
@@ -492,7 +534,9 @@ export class SolarLayer implements UniverseSceneLayer {
     this.buildBodies();
     this.buildPlanetaryOrbits();
     this.buildDwarfOrbits();
+    this.buildCometOrbits();
     this.buildMoonOrbitRings();
+    this.buildExoplanetOrbitRings();
     this.syncAsteroids();
     this.setLayers(initialLayers);
     void this.loadSculptedModels();
@@ -532,8 +576,8 @@ export class SolarLayer implements UniverseSceneLayer {
     this.spaceWeather = state;
   }
 
-  public setExternalSatellitesActive(active: boolean): void {
-    this.externalSatellitesActive = active;
+  public setExternalSatellitesActive(_active: boolean): void {
+    // ISS always stays rendered via our full procedural 3D model in SolarLayer.
   }
 
   public setVisualPreferences(preset: VisualPreset, asciiIntensity: number): void {
@@ -592,8 +636,12 @@ export class SolarLayer implements UniverseSceneLayer {
     const dwarfFade = this.layerPrefs.orbits
       ? Math.max(0.0, 0.08 * solar * (1 - galaxy * 0.94))
       : 0;
+    const cometFade = this.layerPrefs.orbits
+      ? Math.max(0.0, 0.11 * solar * (1 - galaxy * 0.94))
+      : 0;
     for (const mat of this.planetOrbitMats) mat.opacity = planetFade;
     for (const mat of this.dwarfOrbitMats) mat.opacity = dwarfFade;
+    for (const mat of this.cometOrbitMats) mat.opacity = cometFade;
 
     for (const [parentId, entry] of this.parentOrbitGroups) {
       const pState = this.registry.getBody(parentId);
@@ -601,12 +649,13 @@ export class SolarLayer implements UniverseSceneLayer {
       const pRel = worldToCameraRelative(pState.worldPos, camPos);
       entry.group.position.set(pRel.x, pRel.y, pRel.z);
       const distP = Math.hypot(pRel.x, pRel.y, pRel.z);
-      // Show moon orbit arcs ONLY when inspecting that parent planet system
-      const nearParent = Math.max(
-        0,
-        Math.min(1, 1 - (distP - pState.def.radiusKm * 55) / (pState.def.radiusKm * 180)),
-      );
-      const moonAlpha = this.layerPrefs.orbits ? 0.13 * nearParent * (1 - galaxy) : 0;
+      const isStarHost = pState.def.kind === 'star';
+      const nearRadius = isStarHost ? pState.def.radiusKm * 120 : pState.def.radiusKm * 55;
+      const fadeSpan = isStarHost ? pState.def.radiusKm * 280 : pState.def.radiusKm * 180;
+      const nearParent = Math.max(0, Math.min(1, 1 - (distP - nearRadius) / fadeSpan));
+      const moonAlpha = this.layerPrefs.orbits
+        ? (isStarHost ? 0.24 : 0.14) * nearParent * (isStarHost ? 1 : 1 - galaxy)
+        : 0;
       for (const m of entry.mats) m.opacity = moonAlpha;
     }
 
@@ -642,10 +691,43 @@ export class SolarLayer implements UniverseSceneLayer {
     }
 
     const simHours = ctx.simDate.getTime() / 3_600_000;
+    // Update detailed 3D International Space Station (ALWAYS visible when satellites ON)
+    if (this.issModel) {
+      const issSt = this.registry.getBody('iss');
+      const earthSt = this.registry.getBody('earth');
+      this.issModel.group.visible = this.layerPrefs.satellites;
+      if (issSt) {
+        const rel = worldToCameraRelative(issSt.worldPos, camPos);
+        this.issModel.group.position.set(rel.x, rel.y, rel.z);
+        const dist = Math.hypot(rel.x, rel.y, rel.z);
+        // Subtle orientation tangent to Earth orbital horizon
+        this.issModel.group.rotation.y = simHours * 0.42;
+        this.issModel.group.rotation.z = 0.22;
+        this.tmpVec.set(sunRel.x - rel.x, sunRel.y - rel.y, sunRel.z - rel.z);
+        if (this.tmpVec.lengthSq() > 1e-6) this.tmpVec.normalize();
+        else this.tmpVec.set(1, 0.25, 0.4).normalize();
+        if (earthSt) {
+          const eRel = worldToCameraRelative(earthSt.worldPos, camPos);
+          this.tmpVecB.set(eRel.x - rel.x, eRel.y - rel.y, eRel.z - rel.z);
+          if (this.tmpVecB.lengthSq() > 1e-6) this.tmpVecB.normalize();
+          else this.tmpVecB.set(0, -1, 0);
+        } else {
+          this.tmpVecB.set(0, -1, 0);
+        }
+        this.issModel.update(ctx.elapsedSec, this.tmpVec, this.tmpVecB);
+        const beacon = this.bodyBeacons.get('iss');
+        if (beacon) {
+          beacon.position.set(rel.x, rel.y, rel.z);
+          beacon.scale.setScalar(Math.max(18, dist * 0.015));
+          beacon.visible = this.layerPrefs.satellites && dist > 380;
+        }
+      }
+    }
+
     for (const [id, mesh] of this.bodyMeshes) {
       const st = this.registry.getBody(id);
       if (!st) continue;
-      if (id === 'iss') mesh.visible = this.layerPrefs.satellites && !this.externalSatellitesActive;
+      if (id === 'iss') continue;
 
       const rel = worldToCameraRelative(st.worldPos, camPos);
       mesh.position.set(rel.x, rel.y, rel.z);
@@ -659,11 +741,33 @@ export class SolarLayer implements UniverseSceneLayer {
         mesh.rotation.y = ((simHours / st.def.rotationPeriodHours) * Math.PI * 2) % (Math.PI * 2);
       }
 
-      this.tmpVec.set(sunRel.x - rel.x, sunRel.y - rel.y, sunRel.z - rel.z);
+      // Exoplanets are lit by their OWN host star (not the distant Sun!)
+      const hostId = st.def.kind === 'exoplanet' ? st.def.parentId : null;
+      const hostSt = hostId && hostId !== 'sgr-a' ? this.registry.getBody(hostId) : undefined;
+      if (hostSt) {
+        const hRel = worldToCameraRelative(hostSt.worldPos, camPos);
+        this.tmpVec.set(hRel.x - rel.x, hRel.y - rel.y, hRel.z - rel.z);
+      } else {
+        this.tmpVec.set(sunRel.x - rel.x, sunRel.y - rel.y, sunRel.z - rel.z);
+      }
       if (this.tmpVec.lengthSq() > 1e-6) {
         this.tmpVec.normalize();
       } else {
         this.tmpVec.set(1, 0.2, 0.4).normalize();
+      }
+
+      // Dynamic comet dual tails pointing strictly AWAY from the Sun
+      const cometEntry = this.cometTailEntries.get(id);
+      if (cometEntry) {
+        cometEntry.pivot.position.set(rel.x, rel.y, rel.z);
+        this.tmpVecB.set(-this.tmpVec.x, -this.tmpVec.y, -this.tmpVec.z).normalize();
+        cometEntry.pivot.quaternion.setFromUnitVectors(this.tmpUp, this.tmpVecB);
+        cometEntry.ionMat.uniforms.uTime.value = ctx.elapsedSec;
+        cometEntry.dustMat.uniforms.uTime.value = ctx.elapsedSec;
+        const cScale = Math.max(st.def.radiusKm, dist * 0.0045);
+        cometEntry.pivot.scale.setScalar(cScale);
+        cometEntry.coma.position.set(rel.x, rel.y, rel.z);
+        cometEntry.coma.scale.setScalar(Math.max(st.def.radiusKm * 5.2, dist * 0.032));
       }
 
       const ascii = this.asciiHandles.get(id);
@@ -736,7 +840,6 @@ export class SolarLayer implements UniverseSceneLayer {
         beacon.scale.set(size, size, 1);
         const hideClose = st.def.kind !== 'star';
         beacon.visible =
-          !(id === 'iss' && (!this.layerPrefs.satellites || this.externalSatellitesActive)) &&
           !(st.def.kind === 'star' && dist < st.def.radiusKm * 14) &&
           (!hideClose || dist > st.def.radiusKm * (28 - solar * 6));
       }
@@ -808,6 +911,8 @@ export class SolarLayer implements UniverseSceneLayer {
 
   public dispose(): void {
     this.disposed = true;
+    this.issModel?.dispose();
+    this.issModel = null;
     for (const bh of this.blackHoles.values()) bh.dispose();
     this.blackHoles.clear();
     for (const d of this.disposables) d.dispose();
@@ -820,10 +925,15 @@ export class SolarLayer implements UniverseSceneLayer {
   }
 
   private buildBodies(): void {
+    const sphereMars = new THREE.SphereGeometry(1, 96, 64);
     const sphereHi = new THREE.SphereGeometry(1, 64, 48);
-    const sphereLo = new THREE.SphereGeometry(1, 28, 20);
+    const sphereLo = new THREE.SphereGeometry(1, 32, 22);
     const jetGeo = new THREE.CylinderGeometry(1.4, 0.14, 16.0, 20, 1, true);
-    this.disposables.push(sphereHi, sphereLo, jetGeo);
+    const cometIonGeo = new THREE.CylinderGeometry(2.6, 0.22, 42.0, 16, 1, true);
+    cometIonGeo.translate(0, 21.0, 0);
+    const cometDustGeo = new THREE.CylinderGeometry(4.8, 0.35, 30.0, 16, 1, true);
+    cometDustGeo.translate(0, 15.0, 0);
+    this.disposables.push(sphereMars, sphereHi, sphereLo, jetGeo, cometIonGeo, cometDustGeo);
 
     for (const st of this.registry.getMajorBodies()) {
       const def = st.def;
@@ -871,6 +981,7 @@ export class SolarLayer implements UniverseSceneLayer {
 
         const sunMesh = new THREE.Mesh(sphereHi, sunMat);
         sunMesh.scale.setScalar(def.radiusKm);
+        sunMesh.frustumCulled = false;
         this.group.add(sunMesh);
         this.bodyMeshes.set(def.id, sunMesh);
 
@@ -941,18 +1052,19 @@ export class SolarLayer implements UniverseSceneLayer {
       }
 
       if (def.kind === 'spacecraft') {
-        const issMat = new THREE.MeshBasicMaterial({ color: 0xaeeeff });
-        const issMesh = new THREE.Mesh(sphereLo, issMat);
-        issMesh.scale.setScalar(1.8);
-        this.group.add(issMesh);
-        this.bodyMeshes.set(def.id, issMesh);
-        this.disposables.push(issMat);
+        // Full detailed procedural 3D International Space Station with golden solar arrays
+        this.issModel = createIssModel(16.0);
+        this.group.add(this.issModel.group);
         this.addBeacon(def);
         continue;
       }
 
       const isGas = GAS_WORLDS.has(def.id);
       const isEarth = def.id === 'earth';
+      const isMars = def.id === 'mars';
+      const isComet = def.kind === 'comet';
+      const isSmallWorld =
+        def.kind === 'moon' || def.kind === 'dwarf' || def.kind === 'comet' || def.kind === 'exoplanet';
       const ascii = createAsciiSurfaceMaterial({
         atlas: this.atlas.texture,
         baseColor: def.color,
@@ -966,6 +1078,8 @@ export class SolarLayer implements UniverseSceneLayer {
         preset: this.preset,
         transparent: false,
         depthWrite: true,
+        displaceMars: isMars,
+        shadowFill: isSmallWorld ? 0.058 : isMars ? 0.036 : 0.022,
       });
       this.asciiHandles.set(def.id, ascii);
 
@@ -987,10 +1101,11 @@ export class SolarLayer implements UniverseSceneLayer {
         });
       }
 
-      const geo = def.kind === 'moon' || def.kind === 'dwarf' ? sphereLo : sphereHi;
+      const geo = isMars ? sphereMars : def.kind === 'moon' || def.kind === 'dwarf' || isComet ? sphereLo : sphereHi;
       const mesh = new THREE.Mesh(geo, ascii.material);
       mesh.scale.setScalar(def.radiusKm * (isEarth ? EARTH_BASE_RADIUS_SCALE : 1.0));
       mesh.rotation.z = def.axialTiltDeg * DEG2RAD;
+      mesh.frustumCulled = false;
       mesh.renderOrder = 1;
       if (def.id === 'haumea') {
         mesh.scale.set(def.radiusKm * 1.32, def.radiusKm * 0.72, def.radiusKm * 1.02);
@@ -998,6 +1113,60 @@ export class SolarLayer implements UniverseSceneLayer {
       this.group.add(mesh);
       this.bodyMeshes.set(def.id, mesh);
       this.disposables.push(ascii.material);
+
+      // Attach living glowing coma + dual ion/dust tails to Halley, Hale-Bopp & NEOWISE
+      if (isComet) {
+        const pivot = new THREE.Group();
+        const ionMat = new THREE.ShaderMaterial({
+          uniforms: {
+            uTime: { value: 0 },
+            uColor: { value: new THREE.Color('#66d6ff') },
+            uGain: { value: 0.78 },
+          },
+          vertexShader: COMET_TAIL_VERT,
+          fragmentShader: COMET_TAIL_FRAG,
+          transparent: true,
+          depthWrite: false,
+          depthTest: true,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+        });
+        const dustMat = new THREE.ShaderMaterial({
+          uniforms: {
+            uTime: { value: 0 },
+            uColor: { value: new THREE.Color(def.id === 'comet-neowise' ? '#ffcf7a' : '#ffe3ad') },
+            uGain: { value: 0.56 },
+          },
+          vertexShader: COMET_TAIL_VERT,
+          fragmentShader: COMET_TAIL_FRAG,
+          transparent: true,
+          depthWrite: false,
+          depthTest: true,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+        });
+        const ionTail = new THREE.Mesh(cometIonGeo, ionMat);
+        const dustTail = new THREE.Mesh(cometDustGeo, dustMat);
+        dustTail.rotation.z = 0.22; // slight Keplerian lag curve relative to straight ion tail
+        ionTail.frustumCulled = false;
+        dustTail.frustumCulled = false;
+        pivot.add(ionTail, dustTail);
+
+        const comaMat = new THREE.SpriteMaterial({
+          map: this.beaconTexture,
+          color: new THREE.Color(def.color),
+          transparent: true,
+          opacity: 0.76,
+          depthWrite: false,
+          depthTest: true,
+          blending: THREE.AdditiveBlending,
+        });
+        const coma = new THREE.Sprite(comaMat);
+        coma.frustumCulled = false;
+        this.group.add(pivot, coma);
+        this.cometTailEntries.set(def.id, { pivot, ionMat, dustMat, coma });
+        this.disposables.push(ionMat, dustMat, comaMat);
+      }
 
       const atmoSpec = ATMOSPHERE_SPECS[def.id];
       if (atmoSpec) {
@@ -1251,6 +1420,67 @@ export class SolarLayer implements UniverseSceneLayer {
     }
   }
 
+  private buildCometOrbits(): void {
+    const samples = 128;
+    for (const spec of COMET_ORBITS) {
+      const st = this.registry.getBody(spec.id);
+      const pts: THREE.Vector3[] = [];
+      const incl = spec.inclinationDeg * DEG2RAD;
+      const e = spec.eccentricity;
+      for (let i = 0; i <= samples; i++) {
+        const E = (i / samples) * Math.PI * 2;
+        const x = spec.semiMajorKm * (Math.cos(E) - e);
+        const z = spec.semiMajorKm * Math.sqrt(Math.max(0, 1 - e * e)) * Math.sin(E);
+        pts.push(new THREE.Vector3(x, z * Math.sin(incl), z * Math.cos(incl)));
+      }
+      const geo = new THREE.BufferGeometry().setFromPoints(pts);
+      const mat = new THREE.LineBasicMaterial({
+        color: new THREE.Color(st?.def.orbitColor ?? '#4d8299'),
+        transparent: true,
+        opacity: 0.11,
+        depthWrite: false,
+      });
+      this.cometOrbitMats.push(mat);
+      this.orbitGroup.add(new THREE.Line(geo, mat));
+      this.disposables.push(geo, mat);
+    }
+  }
+
+  private buildExoplanetOrbitRings(): void {
+    for (const exo of EXOPLANET_ORBITS) {
+      const st = this.registry.getBody(exo.id);
+      let entry = this.parentOrbitGroups.get(exo.hostId);
+      if (!entry) {
+        const g = new THREE.Group();
+        entry = { group: g, mats: [] };
+        this.parentOrbitGroups.set(exo.hostId, entry);
+        this.group.add(g);
+      }
+      const pts: THREE.Vector3[] = [];
+      const incl = exo.inclinationDeg * DEG2RAD;
+      for (let i = 0; i <= 96; i++) {
+        const a = (i / 96) * Math.PI * 2;
+        pts.push(
+          new THREE.Vector3(
+            Math.cos(a) * exo.orbitRadiusKm,
+            Math.sin(a) * Math.sin(incl) * exo.orbitRadiusKm,
+            Math.sin(a) * Math.cos(incl) * exo.orbitRadiusKm,
+          ),
+        );
+      }
+      const geo = new THREE.BufferGeometry().setFromPoints(pts);
+      const mat = new THREE.LineBasicMaterial({
+        color: new THREE.Color(st?.def.orbitColor ?? '#5b7294'),
+        transparent: true,
+        opacity: 0.0,
+        depthWrite: false,
+      });
+      entry.mats.push(mat);
+      entry.group.add(new THREE.Line(geo, mat));
+      this.disposables.push(geo, mat);
+    }
+  }
+
   private buildMoonOrbitRings(): void {
     const ensureParentGroup = (parentId: string): { group: THREE.Group; mats: THREE.LineBasicMaterial[] } => {
       let entry = this.parentOrbitGroups.get(parentId);
@@ -1333,6 +1563,16 @@ export class SolarLayer implements UniverseSceneLayer {
         entry.mesh.geometry = this.sculptedAsteroidGeos[i % this.sculptedAsteroidGeos.length];
         entry.mesh.frustumCulled = false;
         i++;
+      }
+      // Sculpt icy comet nuclei with Sculta GLBs too
+      let ci = 0;
+      for (const id of this.cometTailEntries.keys()) {
+        const mesh = this.bodyMeshes.get(id);
+        if (mesh) {
+          mesh.geometry = this.sculptedAsteroidGeos[ci % this.sculptedAsteroidGeos.length];
+          mesh.frustumCulled = false;
+        }
+        ci++;
       }
     }
 
@@ -1424,6 +1664,19 @@ export class SolarLayer implements UniverseSceneLayer {
         radiusKm: st.def.radiusKm,
         screenFallbackPx: 28,
       });
+    }
+    if (this.issModel) {
+      const issSt = this.registry.getBody('iss');
+      if (issSt) {
+        next.push({
+          id: 'iss',
+          name: issSt.def.name,
+          object: this.issModel.pickMesh,
+          getWorldPos: () => this.registry.getBody('iss')?.worldPos ?? { x: 0, y: 0, z: 0 },
+          radiusKm: 18,
+          screenFallbackPx: 22,
+        });
+      }
     }
     for (const [id, mesh] of this.bodyMeshes) {
       const st = this.registry.getBody(id);

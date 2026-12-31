@@ -78,23 +78,56 @@ describe('CelestialRegistry & CosmicClock', () => {
     expect(clock.getTimeMs()).toBe(pausedAt);
   });
 
-  it('registers full-galaxy 75+ catalog (8 planets, 7 dwarfs, 17 moons, 15+ stars/exotics, 14 exoplanets, 12 deep-sky) beyond 100x Pluto', () => {
+  it('registers full v1.0 catalog (8 planets, 7 dwarfs, 17 moons, 3 comets, 22+ stars, 14 exoplanets, 17 deep-sky incl. 6 galaxies) beyond 100x Pluto', () => {
     const registry = new CelestialRegistry();
     registry.update(new Date('2026-12-30T12:00:00Z'));
 
-    expect(registry.getMajorBodies().length).toBeGreaterThanOrEqual(75);
+    expect(registry.getMajorBodies().length).toBeGreaterThanOrEqual(88);
     expect(registry.getByKind('planet')).toHaveLength(8);
     expect(registry.getByKind('dwarf')).toHaveLength(7);
     expect(registry.getByKind('moon')).toHaveLength(17);
-    expect(registry.getByKind('star').length).toBeGreaterThanOrEqual(16); // Sun + 15 iconic/exotics
+    expect(registry.getComets()).toHaveLength(3);
+    expect(registry.getByKind('star').length).toBeGreaterThanOrEqual(22);
     expect(registry.getByKind('exoplanet')).toHaveLength(14);
-    expect(registry.getNebulae()).toHaveLength(12);
+    expect(registry.getNebulae()).toHaveLength(17);
+    expect(registry.getGalaxies()).toHaveLength(6);
 
     expect(registry.getBody('cygnus-x1')?.def.blackHoleKind).toBe('stellar');
     expect(registry.getBody('crab-pulsar')?.def.isPulsar).toBe(true);
+    expect(registry.getBody('trappist-1')).toBeDefined();
+    expect(registry.getBody('kepler-186')).toBeDefined();
+    expect(registry.getBody('55-cancri')).toBeDefined();
+    expect(registry.getBody('hd-189733')).toBeDefined();
+    expect(registry.getBody('k2-18')).toBeDefined();
+    expect(registry.getBody('51-pegasi')).toBeDefined();
+    expect(registry.getBody('tau-ceti')).toBeDefined();
     expect(registry.getBody('andromeda-m31')?.def.deepSkyKind).toBe('galaxy');
+    expect(registry.getBody('triangulum-m33')?.def.deepSkyKind).toBe('galaxy');
+    expect(registry.getBody('lmc')?.def.deepSkyKind).toBe('galaxy');
+    expect(registry.getBody('smc')?.def.deepSkyKind).toBe('galaxy');
+    expect(registry.getBody('sombrero-m104')?.def.deepSkyKind).toBe('galaxy');
+    expect(registry.getBody('whirlpool-m51')?.def.deepSkyKind).toBe('galaxy');
+    expect(registry.getBody('comet-halley')?.def.kind).toBe('comet');
+    expect(registry.getBody('comet-hale-bopp')?.def.kind).toBe('comet');
+    expect(registry.getBody('comet-neowise')?.def.kind).toBe('comet');
     expect(registry.getBody('vesta')).toBeDefined();
     expect(registry.getBody('sedna')).toBeDefined();
+
+    // Every single registered body must have finite non-zero radius and valid fly-to factor
+    for (const body of registry.getMajorBodies()) {
+      expect(Number.isFinite(body.def.radiusKm)).toBe(true);
+      expect(body.def.radiusKm).toBeGreaterThan(0);
+      expect(body.def.defaultAltitudeFactor).toBeGreaterThan(0);
+      expect(Number.isFinite(body.worldPos.x)).toBe(true);
+      expect(Number.isFinite(body.worldPos.y)).toBe(true);
+      expect(Number.isFinite(body.worldPos.z)).toBe(true);
+    }
+
+    // Verify exoplanets in hosted systems orbit their real host stars tightly
+    const t1 = registry.getBody('trappist-1')!;
+    const t1e = registry.getBody('trappist-1e')!;
+    expect(distanceVec3(t1.worldPos, t1e.worldPos)).toBeGreaterThan(t1.def.radiusKm * 3);
+    expect(distanceVec3(t1.worldPos, t1e.worldPos)).toBeLessThan(1.2e10);
 
     const pluto = registry.getBody('pluto')!;
     const plutoOrbit = Math.max(pluto.distanceFromSunKm, 39.48 * KM_PER_AU);

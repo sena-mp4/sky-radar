@@ -385,6 +385,7 @@ export class GalaxyLayer implements UniverseSceneLayer {
   private readonly starGroup = new THREE.Group();
   private readonly galaxyGroup = new THREE.Group();
   private readonly skyBandGroup = new THREE.Group();
+  private readonly deepFieldGroup = new THREE.Group();
   private readonly sgrGroup = new THREE.Group();
   private readonly nebulaGroup = new THREE.Group();
   private readonly blackHole: BlackHoleHandle;
@@ -409,6 +410,9 @@ export class GalaxyLayer implements UniverseSceneLayer {
   private milkyWayMaterial: THREE.ShaderMaterial | null = null;
   private dustLaneMaterial: THREE.ShaderMaterial | null = null;
   private skyBandMaterial: THREE.ShaderMaterial | null = null;
+  private deepFieldMaterial: THREE.ShaderMaterial | null = null;
+  private deepFieldGeo: THREE.BufferGeometry | null = null;
+  private deepFieldTotalCount = 0;
   private layerPrefs: LayerPreferences;
   private nebulaeEnabled = true;
   private starFlaresEnabled = true;
@@ -426,7 +430,14 @@ export class GalaxyLayer implements UniverseSceneLayer {
     this.registry = registry;
     this.layerPrefs = { ...initialLayers };
 
-    this.group.add(this.skyBandGroup, this.starGroup, this.galaxyGroup, this.sgrGroup, this.nebulaGroup);
+    this.group.add(
+      this.skyBandGroup,
+      this.deepFieldGroup,
+      this.starGroup,
+      this.galaxyGroup,
+      this.sgrGroup,
+      this.nebulaGroup,
+    );
 
     const sgrDef = this.registry.getBody('sgr-a');
     this.blackHole = createBlackHoleObject({
@@ -437,6 +448,7 @@ export class GalaxyLayer implements UniverseSceneLayer {
     this.sgrGroup.add(this.blackHole.group);
 
     this.buildDistantSkyBand();
+    this.buildDeepFieldGalaxies(quality);
     this.buildProceduralDeepStars(quality);
     this.buildMilkyWay(quality);
     this.buildDeepSkyLandmarks(quality);
@@ -447,6 +459,7 @@ export class GalaxyLayer implements UniverseSceneLayer {
   public setLayers(layers: LayerPreferences): void {
     this.layerPrefs = { ...layers };
     this.starGroup.visible = layers.stars;
+    this.deepFieldGroup.visible = layers.stars || layers.milkyWay;
     this.galaxyGroup.visible = layers.milkyWay;
     this.skyBandGroup.visible = layers.milkyWay;
     this.nebulaGroup.visible = (layers.milkyWay || layers.stars) && this.nebulaeEnabled;
@@ -466,6 +479,9 @@ export class GalaxyLayer implements UniverseSceneLayer {
     }
     if (this.dustLaneGeo && this.dustLaneTotalCount > 0) {
       this.dustLaneGeo.setDrawRange(0, Math.max(20, Math.floor(this.dustLaneTotalCount * this.milkyWayDensity)));
+    }
+    if (this.deepFieldGeo && this.deepFieldTotalCount > 0) {
+      this.deepFieldGeo.setDrawRange(0, Math.max(40, Math.floor(this.deepFieldTotalCount * this.milkyWayDensity)));
     }
 
     const flareVal = this.starFlaresEnabled ? 1.0 : 0.0;
@@ -500,6 +516,17 @@ export class GalaxyLayer implements UniverseSceneLayer {
       this.skyBandMaterial.uniforms.uTime.value = ctx.elapsedSec;
       this.skyBandMaterial.uniforms.uOpacity.value = this.layerPrefs.milkyWay
         ? Math.max(0.14, (1 - galaxy * 0.72) * 0.56)
+        : 0;
+    }
+
+    // Infinite 360° Hubble Deep-Field background galaxies (zero dead-void edge at rim!)
+    const sgrOffset = worldToCameraRelative(GALACTIC_CENTER_WORLD_POS, camPos);
+    this.deepFieldGroup.position.set(sgrOffset.x * 0.08, sgrOffset.y * 0.08, sgrOffset.z * 0.08);
+    if (this.deepFieldMaterial) {
+      this.deepFieldMaterial.uniforms.uTime.value = ctx.elapsedSec;
+      this.deepFieldMaterial.uniforms.uPixelRatio.value = dpr;
+      this.deepFieldMaterial.uniforms.uOpacity.value = this.layerPrefs.stars || this.layerPrefs.milkyWay
+        ? 0.42 + galaxy * 0.52
         : 0;
     }
 
@@ -589,6 +616,87 @@ export class GalaxyLayer implements UniverseSceneLayer {
     mesh.rotation.set(0.55, 0.25, -0.45);
     mesh.frustumCulled = false;
     this.skyBandGroup.add(mesh);
+    this.disposables.push(geo, mat);
+  }
+
+  /**
+   * 360° Hubble Deep-Field horizon shell of hundreds of colorful distant spiral & elliptical
+   * galaxy glows so even at the outer observable rim the universe feels boundless and alive.
+   */
+  private buildDeepFieldGalaxies(quality: QualityProfile): void {
+    const count = quality === 'lite' ? 180 : quality === 'balanced' ? 280 : 480;
+    const positions = new Float32Array(count * 3);
+    const colors = new Float32Array(count * 3);
+    const sizes = new Float32Array(count);
+    const phases = new Float32Array(count);
+    const hdrs = new Float32Array(count);
+    const flares = new Float32Array(count);
+
+    let seed = 77_2027;
+    const rand = (): number => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+
+    const palette = [
+      new THREE.Color('#ffdca8'), // golden elliptical
+      new THREE.Color('#9ec4ff'), // young blue spiral
+      new THREE.Color('#ffb5cc'), // starburst rose-gold
+      new THREE.Color('#e8efff'), // ivory lenticular
+      new THREE.Color('#9ce8f5'), // dwarf irregular cyan
+    ];
+
+    for (let i = 0; i < count; i++) {
+      const theta = rand() * Math.PI * 2;
+      const phi = Math.acos(2 * rand() - 1);
+      const r = 1.65e13 + rand() * 8.5e12;
+      positions[i * 3] = Math.sin(phi) * Math.cos(theta) * r;
+      positions[i * 3 + 1] = Math.cos(phi) * r;
+      positions[i * 3 + 2] = Math.sin(phi) * Math.sin(theta) * r;
+
+      const c = palette[i % palette.length];
+      const br = 0.42 + rand() * 0.58;
+      colors[i * 3] = c.r * br;
+      colors[i * 3 + 1] = c.g * br;
+      colors[i * 3 + 2] = c.b * br;
+      sizes[i] = 10.0 + Math.pow(rand(), 1.8) * 18.0;
+      phases[i] = rand();
+      hdrs[i] = 0.72 + rand() * 0.65;
+      flares[i] = i % 10 === 0 ? 0.35 : 0;
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
+    geo.setAttribute('aPhase', new THREE.BufferAttribute(phases, 1));
+    geo.setAttribute('aHdr', new THREE.BufferAttribute(hdrs, 1));
+    geo.setAttribute('aFlare', new THREE.BufferAttribute(flares, 1));
+    geo.setDrawRange(0, Math.max(40, Math.floor(count * this.milkyWayDensity)));
+
+    const mat = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uPixelRatio: { value: 1 },
+        uOpacity: { value: 0.58 },
+        uFlareEnabled: { value: 1.0 },
+        uBrightness: { value: 1.0 },
+      },
+      vertexShader: STAR_VERT,
+      fragmentShader: STAR_FRAG,
+      vertexColors: true,
+      transparent: true,
+      depthWrite: false,
+      depthTest: true,
+      blending: THREE.AdditiveBlending,
+    });
+
+    this.deepFieldGeo = geo;
+    this.deepFieldTotalCount = count;
+    this.deepFieldMaterial = mat;
+    const pts = new THREE.Points(geo, mat);
+    pts.frustumCulled = false;
+    this.deepFieldGroup.add(pts);
     this.disposables.push(geo, mat);
   }
 
@@ -971,48 +1079,124 @@ export class GalaxyLayer implements UniverseSceneLayer {
       const materials: THREE.ShaderMaterial[] = [];
 
       if (def.deepSkyKind === 'galaxy') {
-        // Andromeda Galaxy (M31) — tilted miniature 3D spiral galaxy landmark near the outer rim!
-        const m31Count = quality === 'balanced' ? 3_800 : 7_200;
-        const mPos = new Float32Array(m31Count * 3);
-        const mCol = new Float32Array(m31Count * 3);
-        const mSize = new Float32Array(m31Count);
-        const mPhase = new Float32Array(m31Count);
-        const mHdr = new Float32Array(m31Count);
-        const mFlare = new Float32Array(m31Count);
-        const cCore = new THREE.Color('#ffefc2');
-        const cArm = new THREE.Color('#6ca0eb');
-        const cRose = new THREE.Color('#f082a8');
+        // 6 distinct true 3D fly-through galaxies (M31, M33, LMC, SMC, Sombrero M104, Whirlpool M51)
+        const arch = def.galaxyArchetype ?? 'spiral';
+        const gCount =
+          quality === 'lite'
+            ? 1_600
+            : quality === 'balanced'
+              ? 3_600
+              : arch === 'spiral' || arch === 'interacting'
+                ? 7_200
+                : 5_200;
+        const mPos = new Float32Array(gCount * 3);
+        const mCol = new Float32Array(gCount * 3);
+        const mSize = new Float32Array(gCount);
+        const mPhase = new Float32Array(gCount);
+        const mHdr = new Float32Array(gCount);
+        const mFlare = new Float32Array(gCount);
+        const cCore = new THREE.Color(pal.coreColor);
+        const cArm = new THREE.Color(pal.outerColor);
+        const cAccent = new THREE.Color(pal.accentColor);
         const tmp = new THREE.Color();
-        let seed = 31_0031;
+        let seed = 31_0031 + nIdx * 9_173;
         const rand = (): number => {
           seed = (seed * 1664525 + 1013904223) >>> 0;
           return seed / 4294967296;
         };
-        for (let i = 0; i < m31Count; i++) {
-          const isBulge = i < m31Count * 0.25;
-          const rNorm = isBulge ? Math.abs(gaussPair(rand)) * 0.18 : 0.08 + Math.pow(rand(), 1.25) * 0.92;
-          const arm = i % 2;
-          const ang = arm * Math.PI + Math.log(1 + rNorm * 5.0) * 3.1 + gaussPair(rand) * (isBulge ? 1.8 : 0.28);
-          const rr = rNorm * def.radiusKm * 1.15;
-          mPos[i * 3] = Math.cos(ang) * rr;
-          mPos[i * 3 + 1] = gaussPair(rand) * def.radiusKm * (isBulge ? 0.09 : 0.025);
-          mPos[i * 3 + 2] = Math.sin(ang) * rr;
 
-          if (isBulge) {
-            tmp.copy(cCore);
-          } else if (rand() < 0.08) {
-            tmp.copy(cRose);
+        for (let i = 0; i < gCount; i++) {
+          let px = 0;
+          let py = 0;
+          let pz = 0;
+          let isBulge = false;
+
+          if (arch === 'edge-on') {
+            // Sombrero Galaxy (M104): blazing spherical halo + crisp razor-sharp dust ring rim
+            if (i < gCount * 0.42) {
+              isBulge = true;
+              const u = rand() * Math.PI * 2;
+              const v = Math.acos(2 * rand() - 1);
+              const rr = Math.pow(rand(), 1.65) * def.radiusKm * 0.46;
+              px = Math.sin(v) * Math.cos(u) * rr * 1.35;
+              py = Math.cos(v) * rr * 0.62;
+              pz = Math.sin(v) * Math.sin(u) * rr * 1.35;
+              tmp.copy(cCore);
+            } else {
+              const a = rand() * Math.PI * 2;
+              const rNorm = 0.56 + Math.pow(rand(), 0.72) * 0.52;
+              px = Math.cos(a) * rNorm * def.radiusKm * 1.2;
+              py = gaussPair(rand) * def.radiusKm * 0.018;
+              pz = Math.sin(a) * rNorm * def.radiusKm * 1.2;
+              const isDustEdge = rNorm > 0.86 && rand() < 0.35;
+              tmp.copy(isDustEdge ? cArm : cAccent);
+            }
+          } else if (arch === 'irregular') {
+            // Large & Small Magellanic Clouds: bright asymmetric bar + chaotic starburst knots
+            isBulge = i < gCount * 0.25;
+            const clumpX = rand() < 0.4 ? (rand() - 0.5) * 0.62 : gaussPair(rand) * 0.34;
+            const clumpY = gaussPair(rand) * 0.16;
+            const clumpZ = gaussPair(rand) * 0.28;
+            px = clumpX * def.radiusKm * 1.15;
+            py = clumpY * def.radiusKm * 0.9;
+            pz = clumpZ * def.radiusKm * 1.15;
+            tmp.copy(rand() < 0.18 ? cAccent : isBulge ? cCore : cArm);
+          } else if (arch === 'interacting') {
+            // Whirlpool Galaxy (M51): grand 2-arm spiral + companion core + tidal bridge!
+            if (i < gCount * 0.14) {
+              // Companion galaxy NGC 5195
+              isBulge = true;
+              const rr = Math.abs(gaussPair(rand)) * def.radiusKm * 0.22;
+              const u = rand() * Math.PI * 2;
+              const v = Math.acos(2 * rand() - 1);
+              px = def.radiusKm * 0.92 + Math.sin(v) * Math.cos(u) * rr;
+              py = Math.cos(v) * rr * 0.65;
+              pz = def.radiusKm * 0.48 + Math.sin(v) * Math.sin(u) * rr;
+              tmp.copy(cCore);
+            } else if (i < gCount * 0.20) {
+              // Luminous tidal bridge linking both cores
+              const t = rand();
+              px = t * def.radiusKm * 0.92 + gaussPair(rand) * def.radiusKm * 0.04;
+              py = gaussPair(rand) * def.radiusKm * 0.03;
+              pz = t * def.radiusKm * 0.48 + Math.sin(t * Math.PI) * def.radiusKm * 0.14;
+              tmp.copy(cAccent);
+            } else {
+              isBulge = i < gCount * 0.36;
+              const rNorm = isBulge ? Math.abs(gaussPair(rand)) * 0.18 : 0.08 + Math.pow(rand(), 1.15) * 0.88;
+              const ang = (i % 2) * Math.PI + Math.log(1 + rNorm * 5.6) * 3.4 + gaussPair(rand) * (isBulge ? 1.6 : 0.22);
+              px = Math.cos(ang) * rNorm * def.radiusKm * 1.08;
+              py = gaussPair(rand) * def.radiusKm * (isBulge ? 0.08 : 0.022);
+              pz = Math.sin(ang) * rNorm * def.radiusKm * 1.08;
+              tmp.copy(isBulge ? cCore : rand() < 0.14 ? cAccent : cCore.clone().lerp(cArm, Math.min(1, rNorm * 1.4)));
+            }
           } else {
-            tmp.copy(cCore).lerp(cArm, Math.min(1, rNorm * 1.35));
+            // Andromeda M31 (grand 2-arm barred spiral) & Triangulum M33 (3-arm open blue spiral)
+            const numArms = arch === 'open-spiral' ? 3 : 2;
+            isBulge = i < gCount * (arch === 'open-spiral' ? 0.16 : 0.25);
+            const rNorm = isBulge ? Math.abs(gaussPair(rand)) * 0.18 : 0.08 + Math.pow(rand(), 1.25) * 0.92;
+            const arm = i % numArms;
+            const twist = arch === 'open-spiral' ? 2.45 : 3.1;
+            const ang = (arm / numArms) * Math.PI * 2 + Math.log(1 + rNorm * 5.0) * twist + gaussPair(rand) * (isBulge ? 1.8 : 0.26);
+            const rr = rNorm * def.radiusKm * 1.15;
+            px = Math.cos(ang) * rr;
+            py = gaussPair(rand) * def.radiusKm * (isBulge ? 0.09 : 0.025);
+            pz = Math.sin(ang) * rr;
+            if (isBulge) tmp.copy(cCore);
+            else if (rand() < 0.09) tmp.copy(cAccent);
+            else tmp.copy(cCore).lerp(cArm, Math.min(1, rNorm * 1.35));
           }
+
+          mPos[i * 3] = px;
+          mPos[i * 3 + 1] = py;
+          mPos[i * 3 + 2] = pz;
           const br = 0.55 + rand() * 0.45;
           mCol[i * 3] = tmp.r * br;
           mCol[i * 3 + 1] = tmp.g * br;
           mCol[i * 3 + 2] = tmp.b * br;
-          mSize[i] = isBulge ? 4.8 + rand() * 5.5 : 2.8 + rand() * 4.5;
+          mSize[i] = isBulge ? 5.2 + rand() * 5.8 : 3.0 + rand() * 4.6;
           mPhase[i] = rand();
-          mHdr[i] = isBulge ? 1.55 : 0.92 + rand() * 0.45;
-          mFlare[i] = i % 40 === 0 ? 0.65 : 0;
+          mHdr[i] = isBulge ? 1.65 : 0.96 + rand() * 0.48;
+          mFlare[i] = i % 36 === 0 ? 0.65 : 0;
         }
         const gGeo = new THREE.BufferGeometry();
         gGeo.setAttribute('position', new THREE.BufferAttribute(mPos, 3));
@@ -1025,7 +1209,7 @@ export class GalaxyLayer implements UniverseSceneLayer {
           uniforms: {
             uTime: { value: 0 },
             uPixelRatio: { value: 1 },
-            uOpacity: { value: 0.9 },
+            uOpacity: { value: 0.92 },
             uFlareEnabled: { value: this.starFlaresEnabled ? 1.0 : 0.0 },
             uBrightness: { value: this.starBrightness },
           },
@@ -1037,9 +1221,14 @@ export class GalaxyLayer implements UniverseSceneLayer {
           depthTest: true,
           blending: THREE.AdditiveBlending,
         });
-        const m31Pts = new THREE.Points(gGeo, gMat);
-        nebGrp.rotation.set(0.68, -0.42, 0.36);
-        nebGrp.add(m31Pts);
+        const gPts = new THREE.Points(gGeo, gMat);
+        gPts.frustumCulled = false;
+        // Distinct 3D viewing inclinations so Sombrero shows its iconic edge-on ring & M51 shines face-on
+        if (arch === 'edge-on') nebGrp.rotation.set(0.14, 0.22, -0.08);
+        else if (arch === 'interacting') nebGrp.rotation.set(1.18, -0.25, 0.18);
+        else if (arch === 'open-spiral') nebGrp.rotation.set(0.92, 0.44, -0.28);
+        else nebGrp.rotation.set(0.68, -0.42 + nIdx * 0.15, 0.36);
+        nebGrp.add(gPts);
         this.disposables.push(gGeo, gMat);
 
         const pickMesh = new THREE.Mesh(pickGeo, pickMat);

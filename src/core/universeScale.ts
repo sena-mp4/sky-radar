@@ -19,10 +19,10 @@ export const PLUTO_ORBIT_KM = 39.48 * KM_PER_AU; // ~5.906e9 km
  * so the Milky Way spiral, stars, exoplanets, and nebulae never intersect planetary orbits.
  */
 export const GALAXY_BASE_KM = 7.5e11; // ~127× Pluto semi-major / ~107× aphelion
-export const GALAXY_LOG_SCALE_KM = 1.1e12; // smooth stretch for 0..120k ly
+export const GALAXY_LOG_SCALE_KM = 1.1e12; // smooth stretch across Milky Way & Local Group
 export const GALAXY_SUN_DISTANCE_LY = 26_670;
 export const GALAXY_RADIUS_LY = 52_850;
-export const OBSERVABLE_UNIVERSE_RADIUS_LY = 120_000;
+export const OBSERVABLE_UNIVERSE_RADIUS_LY = 18_000_000;
 
 export interface Vec3D {
   x: number;
@@ -192,9 +192,9 @@ export function computeScaleWeights(
     dominant = 'galaxy';
   }
 
-  // Log10 altitude normalized over [1 km .. 3.5e12 km]
+  // Log10 altitude normalized over [1 km .. 5.5e12 km]
   const refDist = Math.max(1, Math.max(alt, helio > GALAXY_BASE_KM * 0.2 ? helio : 0));
-  const normalizedLogAlt = clamp(Math.log10(refDist) / Math.log10(3.5e12), 0, 1);
+  const normalizedLogAlt = clamp(Math.log10(refDist) / Math.log10(5.5e12), 0, 1);
 
   return {
     atmosphere: clamp(atmosphere, 0, 1),

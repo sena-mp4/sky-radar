@@ -9,16 +9,16 @@ Static, continuous-scale 3D space observatory built for GitHub Pages with Three.
 - Data refresh: `npm run refresh-asteroids` (`.github/workflows/update-asteroids.yml`).
 
 ## Module Boundaries
-- `src/core/`: pure simulation, Floating Origin math, 4-scale director, bounded camera rig (`orbit`/`horizon`/`free` + speed gears + ly-based observable rim), celestial registry (76+ destinations), cosmic clock, Earth tile math, SGP4 propagation, `spaceWeather.ts`, `viewLink.ts`, `cosmicTours.ts`, and 4-profile `preferences.ts` (zero Three.js/DOM).
+- `src/core/`: pure simulation, Floating Origin math, 4-scale director, bounded camera rig (`orbit`/`horizon`/`free` + speed gears + ly-based Local Group rim), celestial registry (88+ static destinations incl. 6 galaxies, 3 comets, exoplanet host systems + NEOs), cosmic clock, Earth tile math, SGP4 propagation, `spaceWeather.ts`, `viewLink.ts`, `cosmicTours.ts` (Earth/Mars/Moon landmarks), and 4-profile `preferences.ts` (zero Three.js/DOM).
 - `src/astronomy/`: reusable pure math and `astronomy-engine` ephemeris helpers (no DOM, network, or Three.js).
-- `src/renderer/`: sole layer importing Three.js (`ascii/`, `layers/blackHoleMesh.ts`, `earthDetailLayer.ts`, `orbitalTrafficLayer.ts`, `solarLayer.ts`, `galaxyLayer.ts`, `vfxLayer.ts`, `postFx.ts`, `universeEngine.ts`); pin camera at `(0, 0, 0)` and `.dispose()` all GPU resources.
+- `src/renderer/`: sole layer importing Three.js (`ascii/`, `layers/blackHoleMesh.ts`, `issModel.ts`, `earthDetailLayer.ts`, `orbitalTrafficLayer.ts`, `solarLayer.ts`, `galaxyLayer.ts`, `vfxLayer.ts`, `postFx.ts`, `universeEngine.ts`); pin camera at `(0, 0, 0)` and `.dispose()` all GPU resources.
 - `src/audio/`: pure procedural Web Audio API soundscape (`spaceAudio.ts`, zero external assets).
 - `src/services/`: read-only feeds (`spaceFeeds.ts`, `satelliteFeed.ts`, `spaceWeatherFeed.ts`) with offline fallbacks.
 - `src/ui/`: zero-overlap dark translucent HUD (`minimalHud.ts`), 4-tab `optionsPanel.ts`, and `spotlightSearch.ts`; DOM via `createElement` + `textContent`, zero `innerHTML` or inline `style=`.
 - `src/config/`: shared constants and physical metadata.
 
 ## Continuous-Scale, Visual & Precision Rules
-- World space uses `Float64` km (Sun at origin); galactic Gulf begins at `7.5e11 km` with ly-measured elastic rim at `120k ly` from Galactic Center (`nearBoundary >= 88%`).
+- World space uses `Float64` km (Sun at origin); galactic Gulf begins at `7.5e11 km` with Local Group rim at `18M ly` from Galactic Center (`nearBoundary >= 88%`), enclosing 6 explorable 3D galaxies & a 360° Hubble Deep-Field horizon.
 - Use `logarithmicDepthBuffer: true`, `ACESFilmicToneMapping`, and linear `#030508` void; every custom `ShaderMaterial` includes all 4 `logdepthbuf` chunks.
 - Unified full-screen HDR-aware `AsciiPostEffect` feeds selective `BloomEffect`; both bypass `EffectComposer` cleanly when disabled (`Lite` Safe Mode).
 - Base Earth sphere ALWAYS opaque at `1.0` (`depthWrite: true`), tile patches at `1.0018` (`frustumCulled = false`), clouds at `1.014`, sunlit-only atmosphere at `1.038`.

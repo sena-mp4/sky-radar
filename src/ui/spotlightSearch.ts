@@ -70,7 +70,7 @@ export class SpotlightSearchModal {
     this.input = document.createElement('input');
     this.input.type = 'search';
     this.input.className = 'spotlight-input';
-    this.input.placeholder = 'Search worlds, stars, NEOs, satellites, Earth landmarks…';
+    this.input.placeholder = 'Search worlds, Mars/Moon landmarks, comets, galaxies, ISS…';
     this.input.setAttribute('aria-label', 'Search Sky Radar destinations');
     this.input.addEventListener('input', () => {
       this.selectedIdx = 0;
@@ -138,15 +138,17 @@ export class SpotlightSearchModal {
       const featured = this.items.filter(
         (i) =>
           i.id === 'earth' ||
-          i.id === 'sgr-a' ||
+          i.id === 'iss' ||
+          i.id === 'lm-olympus-mons' ||
+          i.id === 'comet-halley' ||
+          i.id === 'trappist-1' ||
           i.id === 'saturn' ||
+          i.id === 'sgr-a' ||
+          i.id === 'andromeda-m31' ||
+          i.id === 'sombrero-m104' ||
+          i.id === 'whirlpool-m51' ||
           i.id === 'orion-nebula' ||
-          i.id === 'mars' ||
-          i.id === 'crab-pulsar' ||
-          i.id === 'lm-rio' ||
-          i.id === 'lm-himalayas' ||
-          i.id === 'lm-tokyo' ||
-          i.id === 'iss',
+          i.id === 'lm-rio',
       );
       this.results = featured.length > 0 ? featured : this.items.slice(0, 12);
     } else {
