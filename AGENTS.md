@@ -9,9 +9,9 @@ Static, continuous-scale 3D space observatory built for GitHub Pages with Three.
 - Data refresh: `npm run refresh-asteroids` (`.github/workflows/update-asteroids.yml`).
 
 ## Module Boundaries
-- `src/core/`: pure simulation, Floating Origin math, 4-scale director, bounded camera rig (`orbit`/`horizon`/`free` + speed gears + ly-based Local Group rim), celestial registry (88+ static destinations incl. 6 galaxies, 3 comets, exoplanet host systems + NEOs), cosmic clock, Earth tile math, SGP4 propagation, `spaceWeather.ts`, `viewLink.ts`, `cosmicTours.ts` (Earth/Mars/Moon landmarks), and 4-profile `preferences.ts` (zero Three.js/DOM).
+- `src/core/`: pure simulation, Floating Origin math, `viewCone.ts` (+24° padded culler & angular LOD), `poissonDisk.ts` (deterministic belt/cluster sampler), 4-scale director, bounded camera rig, celestial registry (88+ destinations), cosmic clock, Earth tile math, SGP4, `spaceWeather.ts`, `viewLink.ts`, `cosmicTours.ts`, and 4-profile `preferences.ts` (zero Three.js/DOM).
 - `src/astronomy/`: reusable pure math and `astronomy-engine` ephemeris helpers (no DOM, network, or Three.js).
-- `src/renderer/`: sole layer importing Three.js (`ascii/`, `layers/blackHoleMesh.ts`, `issModel.ts`, `earthDetailLayer.ts`, `orbitalTrafficLayer.ts`, `solarLayer.ts`, `galaxyLayer.ts`, `vfxLayer.ts`, `postFx.ts`, `universeEngine.ts`); pin camera at `(0, 0, 0)` and `.dispose()` all GPU resources.
+- `src/renderer/`: sole layer importing Three.js (`ascii/`, `blackHoleMesh.ts`, `issModel.ts`, `earthDetailLayer.ts`, `orbitalTrafficLayer.ts` HDR beacons/wake arcs/mini-craft, `solarLayer.ts` Poisson belts/plumes/binaries, `galaxyLayer.ts` 8-sector Milky Way, `vfxLayer.ts` `logdepthbuf` meteor ribbons, `postFx.ts`, `universeEngine.ts`); pin camera at `(0, 0, 0)` and `.dispose()` all GPU resources.
 - `src/audio/`: pure procedural Web Audio API soundscape (`spaceAudio.ts`, zero external assets).
 - `src/services/`: read-only feeds (`spaceFeeds.ts`, `satelliteFeed.ts`, `spaceWeatherFeed.ts`) with offline fallbacks.
 - `src/ui/`: zero-overlap dark translucent HUD (`minimalHud.ts`), 4-tab `optionsPanel.ts`, and `spotlightSearch.ts`; DOM via `createElement` + `textContent`, zero `innerHTML` or inline `style=`.

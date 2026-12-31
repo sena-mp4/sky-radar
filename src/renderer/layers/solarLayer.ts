@@ -29,10 +29,17 @@ import {
   EARTH_CLOUD_RADIUS_SCALE,
   computeAtmosphericDiveMix,
 } from '../../core/earthTiles';
+import { sampleAnnularPoissonDisk } from '../../core/poissonDisk';
 import type { AppPreferences, LayerPreferences, VisualPreset } from '../../core/preferences';
 import { FALLBACK_SPACE_WEATHER, type SpaceWeatherState } from '../../core/spaceWeather';
 import { EARTH_RADIUS_KM, KM_PER_AU, worldToCameraRelative } from '../../core/universeScale';
 import {
+  computeAngularSizeRad,
+  isSphereInViewCone,
+  recordCullDecision,
+} from '../../core/viewCone';
+import {
+  bodyIdToFeatureId,
   createAsciiRingMaterial,
   createAsciiSurfaceMaterial,
   createAtmosphereMaterial,
@@ -111,6 +118,91 @@ const ATMOSPHERE_SPECS: Record<string, { color: string; scale: number; intensity
   'wasp-12b': { color: '#e65522', scale: 1.056, intensity: 0.72, power: 2.9 },
   poltergeist: { color: '#6eaad4', scale: 1.05, intensity: 0.52, power: 3.3 },
 };
+
+const DISPLACED_CRATERED_WORLDS = new Set([
+  'moon',
+  'mercury',
+  'ceres',
+  'vesta',
+  'pluto',
+  '55-cancri-e',
+  'trappist-1e',
+  'proxima-b',
+]);
+
+const SSS_STRENGTHS: Record<string, number> = {
+  europa: 0.85,
+  enceladus: 0.92,
+  triton: 0.78,
+  pluto: 0.65,
+  titan: 0.88,
+  venus: 0.72,
+};
+
+const BELT_SECTORS = 8;
+const BLACK_HOLE_RAYMARCH_MIN_RAD = 0.006; // ~0.35° angular diameter
+const SUBPIXEL_SHELL_MIN_RAD = 0.0018;
+
+const BELT_VERT = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_vertex>
+attribute float aSize;
+uniform float uPixelRatio;
+varying vec3 vColor;
+void main() {
+  vColor = color;
+  vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+  float dist = max(1e5, -mvPos.z);
+  gl_PointSize = clamp(aSize * uPixelRatio * (4.5e8 / (dist + 2.0e8)), 1.6, 8.5);
+  gl_Position = projectionMatrix * mvPos;
+  #include <logdepthbuf_vertex>
+}
+`;
+
+const BELT_FRAG = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_fragment>
+uniform float uOpacity;
+varying vec3 vColor;
+void main() {
+  vec2 p = gl_PointCoord - vec2(0.5);
+  float r = length(p) * 2.0;
+  if (r > 1.0) discard;
+  float alpha = exp(-r * r * 5.2) * uOpacity;
+  if (alpha < 0.02) discard;
+  gl_FragColor = vec4(vColor, alpha);
+  #include <logdepthbuf_fragment>
+}
+`;
+
+const PLUME_VERT = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_vertex>
+varying vec2 vUv;
+void main() {
+  vUv = uv;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  #include <logdepthbuf_vertex>
+}
+`;
+
+const PLUME_FRAG = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_fragment>
+uniform float uTime;
+uniform vec3 uColor;
+uniform float uGain;
+varying vec2 vUv;
+void main() {
+  float along = vUv.y;
+  float wave = 0.70 + 0.30 * sin(vUv.x * 18.84 + uTime * 3.6 - along * 10.0);
+  float fade = smoothstep(0.0, 0.14, along) * pow(max(0.0, 1.0 - along), 1.45);
+  float alpha = fade * wave * uGain;
+  if (alpha < 0.01) discard;
+  gl_FragColor = vec4(uColor * (1.15 + 0.55 * (1.0 - along)) * alpha, alpha);
+  #include <logdepthbuf_fragment>
+}
+`;
 
 const GAS_WORLDS = new Set([
   'jupiter',
@@ -476,18 +568,44 @@ export class SolarLayer implements UniverseSceneLayer {
   }>();
   private readonly cometOrbitMats: THREE.LineBasicMaterial[] = [];
   private issModel: IssModelHandle | null = null;
-  private readonly atmosphereHandles: Array<{ mesh: THREE.Mesh; handle: AtmosphereHandle }> = [];
+  private readonly atmosphereHandles: Array<{ hostId: string; mesh: THREE.Mesh; handle: AtmosphereHandle }> = [];
   private readonly auroraHandles: Array<{
     hostId: string;
     group: THREE.Group;
     mats: THREE.ShaderMaterial[];
   }> = [];
+  private readonly plumeEntries: Array<{
+    hostId: string;
+    pivot: THREE.Group;
+    mat: THREE.ShaderMaterial;
+    awayFromHost?: boolean;
+  }> = [];
+  private readonly binaryCompanions: Array<{
+    primaryId: string;
+    mesh: THREE.Mesh;
+    mat: THREE.ShaderMaterial;
+    coronaMat: THREE.ShaderMaterial;
+    orbitRadiusKm: number;
+    periodSec: number;
+    baryRatio: number;
+  }> = [];
+  private readonly beltSectors: Array<{
+    points: THREE.Points;
+    geo: THREE.BufferGeometry;
+    totalCount: number;
+    centroidLocal: THREE.Vector3;
+    radiusKm: number;
+    kind: 'main' | 'kuiper';
+  }> = [];
+  private readonly beltGroup = new THREE.Group();
+  private mainBeltMat: THREE.ShaderMaterial | null = null;
+  private kuiperBeltMat: THREE.ShaderMaterial | null = null;
   private readonly orbitGroup = new THREE.Group();
   private readonly planetOrbitMats: THREE.LineBasicMaterial[] = [];
   private readonly dwarfOrbitMats: THREE.LineBasicMaterial[] = [];
   private readonly parentOrbitGroups = new Map<string, { group: THREE.Group; mats: THREE.LineBasicMaterial[] }>();
   private readonly asteroidGroup = new THREE.Group();
-  private readonly asteroidMeshes = new Map<string, { mesh: THREE.Mesh; ascii: AsciiSurfaceHandle }>();
+  private readonly asteroidMeshes = new Map<string, { mesh: THREE.Mesh; ascii: AsciiSurfaceHandle; beacon: THREE.Sprite }>();
   private readonly surfaceBeacons: Array<{ hostId: string; group: THREE.Group; ascii: AsciiSurfaceHandle }> = [];
 
   private sculptedAsteroidGeos: THREE.BufferGeometry[] = [];
@@ -498,13 +616,17 @@ export class SolarLayer implements UniverseSceneLayer {
   private saturnIceBeltMat: THREE.ShaderMaterial | null = null;
   private uranusRingHandle: AsciiRingHandle | null = null;
   private uranusRingMesh: THREE.Mesh | null = null;
+  private neptuneRingHandle: AsciiRingHandle | null = null;
+  private neptuneRingMesh: THREE.Mesh | null = null;
 
   private preset: VisualPreset;
   private asciiIntensity: number;
   private layerPrefs: LayerPreferences;
   private atmosphereEnabled = true;
+  private nebulaeEnabled = true;
   private aurorasEnabled = true;
   private spaceWeatherEnabled = true;
+  private milkyWayDensity = 0.75;
   private spaceWeather: SpaceWeatherState = FALLBACK_SPACE_WEATHER;
   private pickables: PickableEntry[] = [];
   private asteroidSignature = '';
@@ -529,9 +651,10 @@ export class SolarLayer implements UniverseSceneLayer {
     this.beaconTexture = createBeaconTexture();
     this.textures.push(this.beaconTexture);
 
-    this.group.add(this.orbitGroup, this.asteroidGroup);
+    this.group.add(this.orbitGroup, this.beltGroup, this.asteroidGroup);
 
     this.buildBodies();
+    this.buildPoissonBelts();
     this.buildPlanetaryOrbits();
     this.buildDwarfOrbits();
     this.buildCometOrbits();
@@ -549,6 +672,7 @@ export class SolarLayer implements UniverseSceneLayer {
       entry.group.visible = layers.orbits;
     }
     this.asteroidGroup.visible = layers.asteroids;
+    this.beltGroup.visible = layers.asteroids;
     const atmoVis = layers.atmosphere && this.atmosphereEnabled;
     for (const { mesh } of this.atmosphereHandles) {
       mesh.visible = atmoVis;
@@ -560,8 +684,13 @@ export class SolarLayer implements UniverseSceneLayer {
 
   public setGraphicsPreferences(prefs: AppPreferences): void {
     this.atmosphereEnabled = prefs.atmosphereEnabled;
+    this.nebulaeEnabled = prefs.nebulaeEnabled;
     this.aurorasEnabled = prefs.aurorasEnabled;
     this.spaceWeatherEnabled = prefs.spaceWeatherEnabled;
+    this.milkyWayDensity = Math.max(0.15, Math.min(1.0, prefs.milkyWayDensity));
+    for (const s of this.beltSectors) {
+      s.geo.setDrawRange(0, Math.max(12, Math.floor(s.totalCount * this.milkyWayDensity)));
+    }
     for (const bh of this.blackHoles.values()) {
       bh.setMaxSteps(prefs.blackHoleSteps);
     }
@@ -604,6 +733,10 @@ export class SolarLayer implements UniverseSceneLayer {
     if (this.uranusRingHandle) {
       this.uranusRingHandle.uniforms.uPreset.value = tuning.mode;
       this.uranusRingHandle.uniforms.uAsciiIntensity.value = this.asciiIntensity;
+    }
+    if (this.neptuneRingHandle) {
+      this.neptuneRingHandle.uniforms.uPreset.value = tuning.mode;
+      this.neptuneRingHandle.uniforms.uAsciiIntensity.value = this.asciiIntensity;
     }
     for (const { ascii } of this.asteroidMeshes.values()) {
       ascii.uniforms.uPreset.value = tuning.mode;
@@ -676,17 +809,48 @@ export class SolarLayer implements UniverseSceneLayer {
       mat.uniforms.uTime.value = ctx.elapsedSec;
     }
 
+    // 8-sector Poisson Main Asteroid Belt (2.2-3.2 AU) & Kuiper Belt (30-50 AU)
+    this.beltGroup.position.set(sunRel.x, sunRel.y, sunRel.z);
+    const showBelts = this.layerPrefs.asteroids && galaxy < 0.72;
+    this.beltGroup.visible = showBelts;
+    if (showBelts) {
+      const beltFade = Math.max(0, 1 - galaxy / 0.72) * (0.38 + 0.62 * solar);
+      if (this.mainBeltMat) {
+        this.mainBeltMat.uniforms.uPixelRatio.value = dpr;
+        this.mainBeltMat.uniforms.uOpacity.value = 0.62 * beltFade;
+      }
+      if (this.kuiperBeltMat) {
+        this.kuiperBeltMat.uniforms.uPixelRatio.value = dpr;
+        this.kuiperBeltMat.uniforms.uOpacity.value = 0.48 * beltFade;
+      }
+      for (const sec of this.beltSectors) {
+        const inCone = isSphereInViewCone(
+          sunRel.x + sec.centroidLocal.x,
+          sunRel.y + sec.centroidLocal.y,
+          sunRel.z + sec.centroidLocal.z,
+          sec.radiusKm,
+          ctx.viewCone,
+        );
+        sec.points.visible = recordCullDecision(ctx.cullStats, inCone);
+      }
+    }
+
     for (const [id, bh] of this.blackHoles) {
       const st = this.registry.getBody(id);
       if (!st) continue;
       const rel = worldToCameraRelative(st.worldPos, camPos);
-      bh.update(ctx.elapsedSec, rel);
       const dist = Math.hypot(rel.x, rel.y, rel.z);
+      const inCone = isSphereInViewCone(rel.x, rel.y, rel.z, bh.boundRadiusKm, ctx.viewCone);
+      const angRad = computeAngularSizeRad(dist, bh.boundRadiusKm * 0.72);
+      const runRaymarch = inCone && angRad >= BLACK_HOLE_RAYMARCH_MIN_RAD;
+      recordCullDecision(ctx.cullStats, inCone);
+      bh.setRaymarchVisible(runRaymarch);
+      bh.update(ctx.elapsedSec, rel);
       const beacon = this.bodyBeacons.get(id);
       if (beacon) {
         beacon.position.set(rel.x, rel.y, rel.z);
         beacon.scale.setScalar(Math.max(st.def.radiusKm * 2.5, dist * 0.038));
-        beacon.visible = dist > st.def.radiusKm * 45;
+        beacon.visible = inCone && !runRaymarch;
       }
     }
 
@@ -730,13 +894,48 @@ export class SolarLayer implements UniverseSceneLayer {
       if (id === 'iss') continue;
 
       const rel = worldToCameraRelative(st.worldPos, camPos);
-      mesh.position.set(rel.x, rel.y, rel.z);
       const dist = Math.hypot(rel.x, rel.y, rel.z);
+      const cullRadius =
+        id === 'saturn'
+          ? st.def.radiusKm * 2.6
+          : st.def.kind === 'comet'
+            ? Math.max(st.def.radiusKm * 42, dist * 0.09)
+            : st.def.kind === 'star'
+              ? st.def.radiusKm * (st.def.isPulsar ? 16 : 2.6)
+              : st.def.radiusKm * 1.45;
+      const inCone = isSphereInViewCone(rel.x, rel.y, rel.z, cullRadius, ctx.viewCone);
+      recordCullDecision(ctx.cullStats, inCone);
+      mesh.visible = inCone;
+      const beacon = this.bodyBeacons.get(id);
+      const cometEntry = this.cometTailEntries.get(id);
+
+      if (!inCone) {
+        if (beacon) beacon.visible = false;
+        if (cometEntry) {
+          cometEntry.pivot.visible = false;
+          cometEntry.coma.visible = false;
+        }
+        continue;
+      }
+
+      mesh.position.set(rel.x, rel.y, rel.z);
+
+      // Orbiting binary star barycentric motion (Alpha Centauri A/B & Sirius A/B)
+      if (id === 'alpha-centauri') {
+        const ang = ctx.elapsedSec * 0.24;
+        const sep = st.def.radiusKm * 3.8 * 0.45;
+        mesh.position.x += Math.cos(ang) * sep;
+        mesh.position.z += Math.sin(ang) * sep;
+      }
 
       if (st.def.isPulsar) {
         // Rapidly spinning magnetized neutron star beam sweep
         mesh.rotation.y = ctx.elapsedSec * 2.8;
         mesh.rotation.z = st.def.axialTiltDeg * DEG2RAD;
+        const showJets = this.atmosphereEnabled || this.nebulaeEnabled;
+        mesh.children.forEach((ch, idx) => {
+          if (idx >= 2) ch.visible = showJets;
+        });
       } else if (st.def.rotationPeriodHours !== 0 && st.def.kind !== 'spacecraft') {
         mesh.rotation.y = ((simHours / st.def.rotationPeriodHours) * Math.PI * 2) % (Math.PI * 2);
       }
@@ -757,8 +956,9 @@ export class SolarLayer implements UniverseSceneLayer {
       }
 
       // Dynamic comet dual tails pointing strictly AWAY from the Sun
-      const cometEntry = this.cometTailEntries.get(id);
       if (cometEntry) {
+        cometEntry.pivot.visible = true;
+        cometEntry.coma.visible = true;
         cometEntry.pivot.position.set(rel.x, rel.y, rel.z);
         this.tmpVecB.set(-this.tmpVec.x, -this.tmpVec.y, -this.tmpVec.z).normalize();
         cometEntry.pivot.quaternion.setFromUnitVectors(this.tmpUp, this.tmpVecB);
@@ -777,6 +977,40 @@ export class SolarLayer implements UniverseSceneLayer {
         ascii.uniforms.uDpr.value = dpr;
         ascii.uniforms.uCellSizeCss.value.set(cellCss.widthCss, cellCss.heightCss);
         ascii.uniforms.uCameraDistRatio.value = dist / Math.max(1, st.def.radiusKm);
+
+        // Analytical Galilean moon eclipse shadows on Jupiter & lunar eclipse shadow on Earth
+        if (id === 'jupiter') {
+          const moonIds = ['io', 'europa', 'ganymede', 'callisto'] as const;
+          let count = 0;
+          for (const mId of moonIds) {
+            const ms = this.registry.getBody(mId);
+            if (!ms) continue;
+            const mr = worldToCameraRelative(ms.worldPos, camPos);
+            ascii.uniforms.uMoonShadowPos.value[count].set(mr.x, mr.y, mr.z, ms.def.radiusKm);
+            count++;
+          }
+          ascii.uniforms.uMoonShadowCount.value = count;
+        } else if (id === 'earth') {
+          const moonSt = this.registry.getBody('moon');
+          if (moonSt) {
+            const mr = worldToCameraRelative(moonSt.worldPos, camPos);
+            ascii.uniforms.uMoonShadowPos.value[0].set(mr.x, mr.y, mr.z, moonSt.def.radiusKm);
+            ascii.uniforms.uMoonShadowCount.value = 1;
+          }
+        }
+
+        // Cheap 1-line analytical Planetshine / Earthshine bounce on major moons
+        if (st.def.kind === 'moon' && st.def.parentId) {
+          const parentSt = this.registry.getBody(st.def.parentId);
+          if (parentSt) {
+            const pr = worldToCameraRelative(parentSt.worldPos, camPos);
+            ascii.uniforms.uPlanetshineDir.value.set(pr.x - rel.x, pr.y - rel.y, pr.z - rel.z).normalize();
+            if (st.def.parentId === 'earth') ascii.uniforms.uPlanetshineColor.value.setRGB(0.16, 0.28, 0.44);
+            else if (st.def.parentId === 'jupiter') ascii.uniforms.uPlanetshineColor.value.setRGB(0.28, 0.22, 0.16);
+            else if (st.def.parentId === 'saturn') ascii.uniforms.uPlanetshineColor.value.setRGB(0.26, 0.22, 0.15);
+            else ascii.uniforms.uPlanetshineColor.value.setRGB(0.12, 0.16, 0.22);
+          }
+        }
       }
 
       if (id === 'earth') {
@@ -825,7 +1059,15 @@ export class SolarLayer implements UniverseSceneLayer {
           .normalize();
       }
 
-      const beacon = this.bodyBeacons.get(id);
+      if (id === 'neptune' && this.neptuneRingHandle && this.neptuneRingMesh) {
+        this.neptuneRingHandle.uniforms.uTime.value = ctx.elapsedSec;
+        this.neptuneRingMesh.getWorldQuaternion(this.tmpQuat).invert();
+        this.neptuneRingHandle.uniforms.uSunDirLocal.value
+          .copy(this.tmpVec)
+          .applyQuaternion(this.tmpQuat)
+          .normalize();
+      }
+
       if (beacon) {
         beacon.position.set(rel.x, rel.y, rel.z);
         const angularScale =
@@ -845,9 +1087,48 @@ export class SolarLayer implements UniverseSceneLayer {
       }
     }
 
-    for (const { mesh, handle } of this.atmosphereHandles) {
+    // Orbiting binary companions (Alpha Centauri B & Sirius B)
+    for (const comp of this.binaryCompanions) {
+      const pSt = this.registry.getBody(comp.primaryId);
+      if (!pSt) continue;
+      const pRel = worldToCameraRelative(pSt.worldPos, camPos);
+      const inCone = isSphereInViewCone(
+        pRel.x,
+        pRel.y,
+        pRel.z,
+        comp.orbitRadiusKm * 1.4,
+        ctx.viewCone,
+      );
+      comp.mesh.visible = inCone;
+      if (!inCone) continue;
+      const ang = ctx.elapsedSec * (Math.PI * 2 / comp.periodSec) + Math.PI;
+      const sep = comp.orbitRadiusKm * comp.baryRatio;
+      comp.mesh.position.set(
+        pRel.x + Math.cos(ang) * sep,
+        pRel.y + Math.sin(ang) * sep * 0.18,
+        pRel.z + Math.sin(ang) * sep,
+      );
+      comp.mat.uniforms.uTime.value = ctx.elapsedSec;
+      comp.coronaMat.uniforms.uTime.value = ctx.elapsedSec;
+    }
+
+    // Sub-pixel shell LOD on atmospheres (skip non-Earth shells when < 0.0018 rad)
+    const atmoBaseVis = this.atmosphereEnabled && this.layerPrefs.atmosphere;
+    for (const { hostId, mesh, handle } of this.atmosphereHandles) {
       const parent = mesh.parent;
-      if (!parent) continue;
+      if (!parent || !parent.visible || !atmoBaseVis) {
+        mesh.visible = false;
+        continue;
+      }
+      const st = this.registry.getBody(hostId);
+      if (st && hostId !== 'earth') {
+        const dist = parent.position.length();
+        if (computeAngularSizeRad(dist, st.def.radiusKm) < SUBPIXEL_SHELL_MIN_RAD) {
+          mesh.visible = false;
+          continue;
+        }
+      }
+      mesh.visible = true;
       this.tmpVec.set(
         sunRel.x - parent.position.x,
         sunRel.y - parent.position.y,
@@ -855,6 +1136,32 @@ export class SolarLayer implements UniverseSceneLayer {
       );
       if (this.tmpVec.lengthSq() > 1e-6) {
         handle.uniforms.uSunDir.value.copy(this.tmpVec.normalize());
+      }
+    }
+
+    // Cryovolcanic plumes (Enceladus & Europa) & WASP-12b evaporating atmospheric tail
+    const showPlumes = this.atmosphereEnabled || this.nebulaeEnabled;
+    for (const pl of this.plumeEntries) {
+      const parent = pl.pivot.parent;
+      const st = this.registry.getBody(pl.hostId);
+      if (!showPlumes || !parent || !parent.visible || !st) {
+        pl.pivot.visible = false;
+        continue;
+      }
+      const dist = parent.position.length();
+      if (computeAngularSizeRad(dist, st.def.radiusKm) < SUBPIXEL_SHELL_MIN_RAD) {
+        pl.pivot.visible = false;
+        continue;
+      }
+      pl.pivot.visible = true;
+      pl.mat.uniforms.uTime.value = ctx.elapsedSec;
+      if (pl.awayFromHost) {
+        this.tmpVec.set(
+          parent.position.x - sunRel.x,
+          parent.position.y - sunRel.y,
+          parent.position.z - sunRel.z,
+        ).normalize();
+        pl.pivot.quaternion.setFromUnitVectors(this.tmpUp, this.tmpVec);
       }
     }
 
@@ -886,16 +1193,28 @@ export class SolarLayer implements UniverseSceneLayer {
       const st = this.registry.getBody(id);
       if (!st) continue;
       const rel = worldToCameraRelative(st.worldPos, camPos);
-      entry.mesh.position.set(rel.x, rel.y, rel.z);
       const dist = Math.hypot(rel.x, rel.y, rel.z);
-      // Display radius stays EXACTLY st.def.radiusKm up close (zero clipping!), gently boosted from afar
       const visScale = Math.max(st.def.radiusKm, Math.min(st.def.radiusKm * 36, dist * 0.0085));
+      const inCone =
+        this.layerPrefs.asteroids &&
+        isSphereInViewCone(rel.x, rel.y, rel.z, visScale * 2.0, ctx.viewCone);
+      recordCullDecision(ctx.cullStats, inCone);
+      entry.mesh.visible = inCone;
+      entry.beacon.visible = inCone && dist > visScale * 18;
+      if (!inCone) continue;
+
+      entry.mesh.position.set(rel.x, rel.y, rel.z);
       entry.mesh.scale.setScalar(visScale);
       entry.mesh.rotation.set(
         st.def.axialTiltDeg * DEG2RAD,
         ctx.elapsedSec * 0.18 + st.def.radiusKm * 0.1,
         0.15,
       );
+
+      if (entry.beacon.visible) {
+        entry.beacon.position.set(rel.x, rel.y, rel.z);
+        entry.beacon.scale.setScalar(Math.max(visScale * 1.8, dist * 0.012));
+      }
 
       this.tmpVec.set(sunRel.x - rel.x, sunRel.y - rel.y, sunRel.z - rel.z);
       if (this.tmpVec.lengthSq() > 1e-6) {
@@ -1047,6 +1366,56 @@ export class SolarLayer implements UniverseSceneLayer {
         }
 
         this.disposables.push(sunMat, coronaInnerMat, coronaOuterMat);
+
+        // True orbiting binary companions: Alpha Centauri B & Sirius B!
+        if (def.id === 'alpha-centauri' || def.id === 'sirius-a') {
+          const isSirius = def.id === 'sirius-a';
+          const cRadius = isSirius ? def.radiusKm * 0.16 : def.radiusKm * 0.72;
+          const cCol = new THREE.Color(isSirius ? '#c2ecff' : '#ffa858');
+          const cMat = new THREE.ShaderMaterial({
+            uniforms: {
+              uMap: { value: null },
+              uHasMap: { value: 0 },
+              uCoreColor: { value: cCol.clone().multiplyScalar(isSirius ? 3.2 : 1.95) },
+              uRimColor: { value: cCol.clone().multiplyScalar(isSirius ? 1.85 : 1.25) },
+              uTime: { value: 0 },
+            },
+            vertexShader: SUN_VERT,
+            fragmentShader: SUN_FRAG,
+          });
+          const cCorMat = new THREE.ShaderMaterial({
+            uniforms: {
+              uTime: { value: 0 },
+              uColor: { value: cCol.clone().multiplyScalar(isSirius ? 2.1 : 1.45) },
+              uGain: { value: 0.72 },
+            },
+            vertexShader: SUN_VERT,
+            fragmentShader: CORONA_FRAG,
+            transparent: true,
+            depthWrite: false,
+            depthTest: true,
+            blending: THREE.AdditiveBlending,
+            side: THREE.BackSide,
+          });
+          const compMesh = new THREE.Mesh(sphereHi, cMat);
+          compMesh.scale.setScalar(cRadius);
+          compMesh.frustumCulled = false;
+          const compCor = new THREE.Mesh(sphereHi, cCorMat);
+          compCor.scale.setScalar(isSirius ? 2.1 : 1.48);
+          compMesh.add(compCor);
+          this.group.add(compMesh);
+          this.binaryCompanions.push({
+            primaryId: def.id,
+            mesh: compMesh,
+            mat: cMat,
+            coronaMat: cCorMat,
+            orbitRadiusKm: def.radiusKm * (isSirius ? 4.4 : 3.8),
+            periodSec: isSirius ? 38 : 26,
+            baryRatio: isSirius ? 1.0 : 0.55,
+          });
+          this.disposables.push(cMat, cCorMat);
+        }
+
         this.addBeacon(def);
         continue;
       }
@@ -1079,7 +1448,12 @@ export class SolarLayer implements UniverseSceneLayer {
         transparent: false,
         depthWrite: true,
         displaceMars: isMars,
+        displaceMode: isMars ? 1 : DISPLACED_CRATERED_WORLDS.has(def.id) ? 2 : 0,
+        bodyFeatureId: bodyIdToFeatureId(def.id),
         shadowFill: isSmallWorld ? 0.058 : isMars ? 0.036 : 0.022,
+        sssStrength: SSS_STRENGTHS[def.id] ?? 0,
+        edgeWearStrength: isComet ? 0.72 : def.kind === 'dwarf' ? 0.42 : 0,
+        aoStrength: isGas ? 0.22 : isEarth ? 0.35 : 0.72,
       });
       this.asciiHandles.set(def.id, ascii);
 
@@ -1174,8 +1548,58 @@ export class SolarLayer implements UniverseSceneLayer {
         const atmoMesh = new THREE.Mesh(sphereHi, atmo.material);
         atmoMesh.scale.setScalar(atmoSpec.scale);
         mesh.add(atmoMesh);
-        this.atmosphereHandles.push({ mesh: atmoMesh, handle: atmo });
+        this.atmosphereHandles.push({ hostId: def.id, mesh: atmoMesh, handle: atmo });
         this.disposables.push(atmo.material);
+      }
+
+      // Volumetric micro-phenomena: Enceladus/Europa cryovolcanic plumes & WASP-12b evaporating tail
+      if (def.id === 'enceladus' || def.id === 'europa') {
+        const pGeo = new THREE.CylinderGeometry(0.32, 0.05, 0.95, 14, 1, true);
+        pGeo.translate(0, 0.48, 0);
+        const pMat = new THREE.ShaderMaterial({
+          uniforms: {
+            uTime: { value: 0 },
+            uColor: { value: new THREE.Color(def.id === 'enceladus' ? '#a6ecff' : '#c4e6ff') },
+            uGain: { value: 0.56 },
+          },
+          vertexShader: PLUME_VERT,
+          fragmentShader: PLUME_FRAG,
+          transparent: true,
+          depthWrite: false,
+          depthTest: true,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+        });
+        const pivot = new THREE.Group();
+        const jet = new THREE.Mesh(pGeo, pMat);
+        jet.position.set(0, -1.0, 0);
+        jet.rotation.x = Math.PI;
+        pivot.add(jet);
+        mesh.add(pivot);
+        this.plumeEntries.push({ hostId: def.id, pivot, mat: pMat });
+        this.disposables.push(pGeo, pMat);
+      } else if (def.id === 'wasp-12b') {
+        const tGeo = new THREE.CylinderGeometry(1.15, 0.42, 4.2, 16, 1, true);
+        tGeo.translate(0, 2.1, 0);
+        const tMat = new THREE.ShaderMaterial({
+          uniforms: {
+            uTime: { value: 0 },
+            uColor: { value: new THREE.Color('#ff843d') },
+            uGain: { value: 0.65 },
+          },
+          vertexShader: PLUME_VERT,
+          fragmentShader: PLUME_FRAG,
+          transparent: true,
+          depthWrite: false,
+          depthTest: true,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+        });
+        const pivot = new THREE.Group();
+        pivot.add(new THREE.Mesh(tGeo, tMat));
+        mesh.add(pivot);
+        this.plumeEntries.push({ hostId: def.id, pivot, mat: tMat, awayFromHost: true });
+        this.disposables.push(tGeo, tMat);
       }
 
       if (isEarth) {
@@ -1191,6 +1615,7 @@ export class SolarLayer implements UniverseSceneLayer {
           transparent: true,
           opacity: 0.26,
           depthWrite: false,
+          alphaMask: true,
         });
         this.loadTexAsync(PLANET_TEXTURES.earthClouds, (tex) => {
           cloudAscii.uniforms.uMap.value = tex;
@@ -1292,12 +1717,35 @@ export class SolarLayer implements UniverseSceneLayer {
           this.asciiIntensity,
           1.0,
           getCelestialPalette('uranus-ring'),
+          1,
         );
         const ring = new THREE.Mesh(ringGeo, ringHandle.material);
         ring.rotation.x = Math.PI / 2;
         mesh.add(ring);
         this.uranusRingHandle = ringHandle;
         this.uranusRingMesh = ring;
+        this.disposables.push(ringGeo, ringHandle.material);
+      }
+
+      if (def.id === 'neptune') {
+        const innerR = 1.68;
+        const outerR = 2.52;
+        const ringGeo = new THREE.RingGeometry(innerR, outerR, 128);
+        const ringHandle = createAsciiRingMaterial(
+          this.atlas.texture,
+          innerR,
+          outerR,
+          this.preset,
+          this.asciiIntensity,
+          1.0,
+          getCelestialPalette('uranus-ring'),
+          2,
+        );
+        const ring = new THREE.Mesh(ringGeo, ringHandle.material);
+        ring.rotation.x = Math.PI / 2;
+        mesh.add(ring);
+        this.neptuneRingHandle = ringHandle;
+        this.neptuneRingMesh = ring;
         this.disposables.push(ringGeo, ringHandle.material);
       }
 
@@ -1367,6 +1815,84 @@ export class SolarLayer implements UniverseSceneLayer {
     this.group.add(sprite);
     this.bodyBeacons.set(def.id, sprite);
     this.disposables.push(mat);
+  }
+
+  /**
+   * 8-Sector Poisson-Disk Main Asteroid Belt (2.2-3.2 AU) & Kuiper Belt (30-50 AU).
+   * Generated deterministically ONCE at startup (0 runtime FPS cost) and culled sector-by-sector.
+   */
+  private buildPoissonBelts(): void {
+    const buildBelt = (
+      kind: 'main' | 'kuiper',
+      innerAu: number,
+      outerAu: number,
+      minDistAu: number,
+      maxSamples: number,
+      seed: number,
+      yThicknessKm: number,
+      baseColor: string,
+      sizeBase: number,
+    ): THREE.ShaderMaterial => {
+      const pts2d = sampleAnnularPoissonDisk(innerAu, outerAu, minDistAu, maxSamples, seed);
+      const secPos: number[][] = Array.from({ length: BELT_SECTORS }, () => []);
+      const secCol: number[][] = Array.from({ length: BELT_SECTORS }, () => []);
+      const secSize: number[][] = Array.from({ length: BELT_SECTORS }, () => []);
+      const c = new THREE.Color(baseColor);
+
+      for (let i = 0; i < pts2d.length; i++) {
+        const px = pts2d[i].x * KM_PER_AU;
+        const pz = pts2d[i].y * KM_PER_AU;
+        const hSeed = Math.sin(i * 127.1 + seed * 0.1) * 43758.5453;
+        const frac = hSeed - Math.floor(hSeed);
+        const py = (frac - 0.5) * yThicknessKm;
+        const ang = ((Math.atan2(pz, px) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+        const sIdx = Math.min(BELT_SECTORS - 1, Math.floor((ang / (Math.PI * 2)) * BELT_SECTORS));
+        const shade = 0.58 + 0.65 * Math.abs(Math.sin(i * 19.3));
+        secPos[sIdx].push(px, py, pz);
+        secCol[sIdx].push(c.r * shade, c.g * shade, c.b * shade);
+        secSize[sIdx].push(sizeBase * (0.65 + frac * 0.9));
+      }
+
+      const mat = new THREE.ShaderMaterial({
+        uniforms: { uPixelRatio: { value: 1 }, uOpacity: { value: 0.55 } },
+        vertexShader: BELT_VERT,
+        fragmentShader: BELT_FRAG,
+        vertexColors: true,
+        transparent: true,
+        depthWrite: false,
+        depthTest: true,
+        blending: THREE.AdditiveBlending,
+      });
+      this.disposables.push(mat);
+
+      for (let s = 0; s < BELT_SECTORS; s++) {
+        const count = secSize[s].length;
+        if (count === 0) continue;
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(secPos[s], 3));
+        geo.setAttribute('color', new THREE.Float32BufferAttribute(secCol[s], 3));
+        geo.setAttribute('aSize', new THREE.Float32BufferAttribute(secSize[s], 1));
+        geo.computeBoundingSphere();
+        geo.setDrawRange(0, Math.max(8, Math.floor(count * this.milkyWayDensity)));
+        const points = new THREE.Points(geo, mat);
+        points.frustumCulled = false;
+        this.beltGroup.add(points);
+        this.disposables.push(geo);
+        const bs = geo.boundingSphere!;
+        this.beltSectors.push({
+          points,
+          geo,
+          totalCount: count,
+          centroidLocal: bs.center.clone(),
+          radiusKm: Math.max(KM_PER_AU * 0.4, bs.radius),
+          kind,
+        });
+      }
+      return mat;
+    };
+
+    this.mainBeltMat = buildBelt('main', 2.2, 3.2, 0.085, 1_400, 2232, 3.5e7, '#c4b8a8', 3.4);
+    this.kuiperBeltMat = buildBelt('kuiper', 30.0, 50.0, 1.85, 1_100, 3050, 8.5e8, '#90b4d6', 3.8);
   }
 
   private buildPlanetaryOrbits(): void {
@@ -1616,7 +2142,9 @@ export class SolarLayer implements UniverseSceneLayer {
 
     for (const entry of this.asteroidMeshes.values()) {
       this.asteroidGroup.remove(entry.mesh);
+      this.asteroidGroup.remove(entry.beacon);
       entry.ascii.material.dispose();
+      entry.beacon.material.dispose();
     }
     this.asteroidMeshes.clear();
 
@@ -1634,18 +2162,30 @@ export class SolarLayer implements UniverseSceneLayer {
         asciiIntensity: this.asciiIntensity,
         preset: this.preset,
         depthWrite: true,
+        edgeWearStrength: 0.88,
+        aoStrength: 0.82,
       });
       const geo =
         this.sculptedAsteroidGeos.length > 0
           ? this.sculptedAsteroidGeos[idx % this.sculptedAsteroidGeos.length]
           : fallbackGeo;
       const mesh = new THREE.Mesh(geo, ascii.material);
-      // Critical Bug 3 fix: prevent Floating-Origin frustum culling on close fly-to
       mesh.frustumCulled = false;
       mesh.renderOrder = 2;
-      this.asteroidGroup.add(mesh);
-      this.asteroidMeshes.set(neo.def.id, { mesh, ascii });
-      this.disposables.push(ascii.material);
+      const beaconMat = new THREE.SpriteMaterial({
+        map: this.beaconTexture,
+        color: new THREE.Color(neo.meta?.hazardous ? '#ff8a6b' : '#9ee0ff'),
+        transparent: true,
+        opacity: 0.62,
+        depthWrite: false,
+        depthTest: true,
+        blending: THREE.AdditiveBlending,
+      });
+      const beacon = new THREE.Sprite(beaconMat);
+      beacon.frustumCulled = false;
+      this.asteroidGroup.add(mesh, beacon);
+      this.asteroidMeshes.set(neo.def.id, { mesh, ascii, beacon });
+      this.disposables.push(ascii.material, beaconMat);
       idx++;
     }
     this.rebuildPickables();

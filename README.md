@@ -4,6 +4,9 @@ A continuous-scale, cinematic 3D space observatory built with **Three.js**, **Ty
 
 ## Highlights
 
+- **Padded View-Cone Culling & Smart LOD (v1.1):** Pure Float64 `+24°` pre-warm `ViewConeCuller` (`viewCone.ts`, live `Smart View-Cone Culling` toggle + `vis` counter in FPS pill), 8-sector Milky Way, 8-sector Poisson-disk Main Asteroid & Kuiper Belts (`poissonDisk.ts`), angular-size raymarch LOD for `Sagittarius A*` & `Cygnus X-1`, and sub-pixel shell LOD on distant moons/dwarfs/exoplanets.
+- **Unmistakable Satellites & LogDepthBuf Meteors (v1.1):** Distance-adaptive HDR satellite beacons (`logdepthbuf` x4), curved fading orbital wake arcs, close-up miniature 3D spacecraft with alpha-masked solar wings, plus pooled `logdepthbuf` x4 shooting stars & Earth atmospheric emerald/amber fireballs.
+- **12 Cinema-Grade Shader Techniques & Binary Stars (v1.1):** Dual-phase flow maps (Jupiter Great Red Spot + night lightning, Saturn hexagon, Venus Y-chevrons, Neptune Great Dark Spot + Adams ring), ridged multifractal turbulence, height/latitude splatting (Mars polar CO2 caps, Io/55 Cancri e magma, TRAPPIST-1e/Proxima b eyeball worlds), displaced Moon/Mercury/Ceres/Vesta/Pluto relief, analytical cavity AO, soft Galilean/lunar eclipse shadows, wrap-lighting SSS, mineral/metallic edge wear, cheap planetshine bounce, Enceladus/Europa cryovolcanic plumes, WASP-12b tail, and orbiting binaries (**Alpha Centauri A/B**, **Sirius A/B**).
 - **4-Profile Performance & Granular GPU Controls (`O` / `Options`):**
   - 1-click presets: `Ultra`, `High` (default), `Balanced`, and `Lite` Safe Mode (also triggered directly via `?lite=1`).
   - Live sliders & kill-switches with zero reload: `Render Scale`, `Max DPR`, **Black Hole Raymarch Steps** (`16 / 28 / 48 / 76`), **Milky Way Density** (`setDrawRange`, zero buffer rebuild), HDR Bloom (bypasses `EffectComposer` when bloom + ASCII are both off), Volumetric Nebulae, Star Diffraction Flares, Earth 3D Relief Tiles, Atmosphere & Clouds, `three.quarks` VFX, Auroras / Space Weather, and a live **FPS & Frame-Time** micro-monitor.
@@ -14,7 +17,7 @@ A continuous-scale, cinematic 3D space observatory built with **Three.js**, **Ty
 
 ## Architecture
 
-- **`src/core/`** — Pure TypeScript simulation (zero Three.js/DOM): `universeScale.ts`, `cameraRig.ts`, `celestialRegistry.ts`, `earthTiles.ts`, `orbitalPropagation.ts`, `preferences.ts`, `spaceWeather.ts`, `viewLink.ts`, `cosmicTours.ts`.
+- **`src/core/`** — Pure TypeScript simulation (zero Three.js/DOM): `universeScale.ts`, `viewCone.ts`, `poissonDisk.ts`, `cameraRig.ts`, `celestialRegistry.ts`, `earthTiles.ts`, `orbitalPropagation.ts`, `preferences.ts`, `spaceWeather.ts`, `viewLink.ts`, `cosmicTours.ts`.
 - **`src/renderer/`** — Sole layer importing Three.js: `universeEngine.ts`, `postFx.ts`, `ascii/`, and `layers/` (`blackHoleMesh.ts`, `issModel.ts`, `galaxyLayer.ts`, `solarLayer.ts`, `earthDetailLayer.ts`, `orbitalTrafficLayer.ts`, `vfxLayer.ts`).
 - **`src/audio/`** — Procedural Web Audio engine (`spaceAudio.ts`).
 - **`src/services/`** — Read-only feeds (`spaceFeeds.ts`, `satelliteFeed.ts`, `spaceWeatherFeed.ts`) with offline fallbacks.

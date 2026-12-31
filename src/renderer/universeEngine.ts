@@ -12,6 +12,14 @@ import type { AppPreferences, QualityProfile, VisualPreset } from '../core/prefe
 import type { SpaceWeatherState } from '../core/spaceWeather';
 import type { ScaleWeights, Vec3D } from '../core/universeScale';
 import { worldToCameraRelative } from '../core/universeScale';
+import {
+  DEFAULT_CONE_PAD_DEG,
+  buildViewCone,
+  createCullStats,
+  resetCullStats,
+  type CullStats,
+  type ViewConeState,
+} from '../core/viewCone';
 import { PostFxPipeline } from './postFx';
 
 export interface PickableEntry {
@@ -33,6 +41,8 @@ export interface SceneFrameContext {
   viewportWidth?: number;
   viewportHeight?: number;
   cameraSpeedKms?: number;
+  viewCone: ViewConeState;
+  cullStats: CullStats;
 }
 
 export interface UniverseSceneLayer {
@@ -54,6 +64,8 @@ export interface PickResult {
 export interface EnginePerfStats {
   fps: number;
   frameMs: number;
+  visibleCount: number;
+  culledCount: number;
 }
 
 const VOID_CLEAR_COLOR = 0x030508;
@@ -83,8 +95,10 @@ export class UniverseEngine {
   private height = 1;
   private maxDpr = 1.5;
   private renderScale = 0.9;
-  private lastCtx: SceneFrameContext | null = null;
+  private lastCtx: Omit<SceneFrameContext, 'viewCone' | 'cullStats'> | null = null;
   private smoothedFrameMs = 16.67;
+  private viewConeCullingEnabled = true;
+  private readonly cullStats: CullStats = createCullStats();
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -97,11 +111,13 @@ export class UniverseEngine {
       asciiIntensity?: number;
       asciiCellScale?: number;
       renderScale?: number;
+      viewConeCulling?: boolean;
     },
   ) {
     this.canvas = canvas;
     this.maxDpr = Math.max(0.5, Math.min(2.0, maxDpr));
     this.renderScale = Math.max(0.5, Math.min(1.0, options?.renderScale ?? 1.0));
+    this.viewConeCullingEnabled = options?.viewConeCulling ?? true;
 
     this.renderer = new THREE.WebGLRenderer({
       canvas,
@@ -164,10 +180,12 @@ export class UniverseEngine {
     return {
       fps: Math.min(240, Math.round(1000 / ms)),
       frameMs: Number(ms.toFixed(1)),
+      visibleCount: this.cullStats.visibleCount,
+      culledCount: this.cullStats.culledCount,
     };
   }
 
-  public renderFrame(ctx: SceneFrameContext): void {
+  public renderFrame(ctx: Omit<SceneFrameContext, 'viewCone' | 'cullStats'>): void {
     if (this.disposed) return;
     this.lastCtx = ctx;
 
@@ -184,11 +202,25 @@ export class UniverseEngine {
     this.camera.quaternion.setFromRotationMatrix(this.basisMatrix);
     this.camera.updateMatrixWorld(true);
 
+    // Padded +24° view-cone with near-field safety bubble (zero pop-in on fast turns)
+    const nearSafetyRadius = Math.max(120, ctx.cameraPose.altitudeKm * 0.08);
+    const viewCone = buildViewCone(
+      forward,
+      CAMERA_FOV_DEG,
+      this.width / Math.max(1, this.height),
+      DEFAULT_CONE_PAD_DEG,
+      nearSafetyRadius,
+      this.viewConeCullingEnabled,
+    );
+    resetCullStats(this.cullStats);
+
     const frameCtx: SceneFrameContext = {
       ...ctx,
       dpr: this.renderer.getPixelRatio(),
       viewportWidth: this.width,
       viewportHeight: this.height,
+      viewCone,
+      cullStats: this.cullStats,
     };
     for (const layer of this.layers) {
       layer.update(frameCtx);
@@ -301,6 +333,7 @@ export class UniverseEngine {
     if (this.disposed) return;
     this.maxDpr = prefs.maxDpr;
     this.renderScale = Math.max(0.5, Math.min(1.0, prefs.renderScale));
+    this.viewConeCullingEnabled = prefs.viewConeCulling;
     this.applyPixelRatio();
     this.postFx.setGraphicsPreferences(prefs);
     this.postFx.setSize(this.width, this.height);

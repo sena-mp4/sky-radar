@@ -21,6 +21,7 @@ import {
   NEBULA_DEFS,
   type CelestialRegistry,
 } from '../../core/celestialRegistry';
+import { sampleDiskPoissonPoints } from '../../core/poissonDisk';
 import type { AppPreferences, LayerPreferences, QualityProfile, VisualPreset } from '../../core/preferences';
 import {
   GALAXY_BASE_KM,
@@ -28,6 +29,11 @@ import {
   galacticLyToWorldKm,
   worldToCameraRelative,
 } from '../../core/universeScale';
+import {
+  computeAngularSizeRad,
+  isSphereInViewCone,
+  recordCullDecision,
+} from '../../core/viewCone';
 import { NOCTURNAL_NEBULA_PALETTES } from '../ascii/celestialPalette';
 import { createBlackHoleObject, type BlackHoleHandle } from './blackHoleMesh';
 import type { PickableEntry, SceneFrameContext, UniverseSceneLayer } from '../universeEngine';
@@ -140,14 +146,10 @@ const MILKYWAY_VERT = /* glsl */ `
 #include <common>
 #include <logdepthbuf_pars_vertex>
 
-attribute float aRadius;
-attribute float aAngle;
-attribute float aHeight;
 attribute float aSize;
 attribute float aHdr;
 uniform float uTime;
 uniform float uPixelRatio;
-uniform float uSpiralRadiusKm;
 
 varying vec3 vColor;
 varying float vHdr;
@@ -156,14 +158,7 @@ void main() {
   vColor = color;
   vHdr = aHdr;
 
-  float rNorm = clamp(aRadius, 0.0, 1.25);
-  float omega = 0.0085 / (rNorm + 0.16);
-  float angle = aAngle + uTime * omega;
-  float radiusKm = aRadius * uSpiralRadiusKm;
-
-  // Preserve slight elliptical bar orientation inside inner core
-  vec3 pos = vec3(cos(angle) * radiusKm, aHeight, sin(angle) * radiusKm);
-  vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
+  vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
   float dist = max(1e9, -mvPos.z);
   gl_PointSize = clamp(aSize * uPixelRatio * (2.2e12 / (dist + 1.0e12)), 1.5, 16.0);
   gl_Position = projectionMatrix * mvPos;
@@ -377,6 +372,35 @@ void main() {
 }
 `;
 
+const MILKY_WAY_SECTORS = 8;
+const BLACK_HOLE_RAYMARCH_MIN_RAD = 0.006; // ~0.35° angular diameter LOD threshold
+
+interface GalaxySectorEntry {
+  points: THREE.Points;
+  geo: THREE.BufferGeometry;
+  totalCount: number;
+  centroidLocal: THREE.Vector3;
+  boundingRadiusKm: number;
+}
+
+function createCoreBeaconTexture(): THREE.CanvasTexture {
+  const size = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+  g.addColorStop(0, 'rgba(255,244,210,1.0)');
+  g.addColorStop(0.24, 'rgba(255,190,110,0.72)');
+  g.addColorStop(0.62, 'rgba(180,105,40,0.18)');
+  g.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, size, size);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 export class GalaxyLayer implements UniverseSceneLayer {
   public readonly group = new THREE.Group();
 
@@ -389,6 +413,7 @@ export class GalaxyLayer implements UniverseSceneLayer {
   private readonly sgrGroup = new THREE.Group();
   private readonly nebulaGroup = new THREE.Group();
   private readonly blackHole: BlackHoleHandle;
+  private readonly sgrBeacon: THREE.Sprite;
 
   private readonly nebulaEntries: Array<{
     id: string;
@@ -403,10 +428,8 @@ export class GalaxyLayer implements UniverseSceneLayer {
 
   private starMaterial: THREE.ShaderMaterial | null = null;
   private procStarMaterial: THREE.ShaderMaterial | null = null;
-  private milkyWayGeo: THREE.BufferGeometry | null = null;
-  private milkyWayTotalCount = 0;
-  private dustLaneGeo: THREE.BufferGeometry | null = null;
-  private dustLaneTotalCount = 0;
+  private readonly milkyWaySectors: GalaxySectorEntry[] = [];
+  private readonly dustLaneSectors: GalaxySectorEntry[] = [];
   private milkyWayMaterial: THREE.ShaderMaterial | null = null;
   private dustLaneMaterial: THREE.ShaderMaterial | null = null;
   private skyBandMaterial: THREE.ShaderMaterial | null = null;
@@ -420,6 +443,7 @@ export class GalaxyLayer implements UniverseSceneLayer {
   private milkyWayDensity = 0.75;
   private pickables: PickableEntry[] = [];
   private disposed = false;
+  private readonly tmpSectorWorld = new THREE.Vector3();
 
   constructor(
     registry: CelestialRegistry,
@@ -445,7 +469,20 @@ export class GalaxyLayer implements UniverseSceneLayer {
       eventHorizonRadiusKm: sgrDef?.def.radiusKm ?? 2.2e9,
       tiltEuler: [0.18, 0.34, -0.10],
     });
-    this.sgrGroup.add(this.blackHole.group);
+    const beaconTex = createCoreBeaconTexture();
+    const beaconMat = new THREE.SpriteMaterial({
+      map: beaconTex,
+      color: new THREE.Color(1.4, 1.05, 0.62),
+      transparent: true,
+      opacity: 0.92,
+      depthWrite: false,
+      depthTest: true,
+      blending: THREE.AdditiveBlending,
+    });
+    this.sgrBeacon = new THREE.Sprite(beaconMat);
+    this.sgrBeacon.visible = false;
+    this.sgrGroup.add(this.blackHole.group, this.sgrBeacon);
+    this.disposables.push(beaconTex, beaconMat);
 
     this.buildDistantSkyBand();
     this.buildDeepFieldGalaxies(quality);
@@ -474,11 +511,15 @@ export class GalaxyLayer implements UniverseSceneLayer {
     this.blackHole.setMaxSteps(prefs.blackHoleSteps);
     this.setLayers(prefs.layers);
 
-    if (this.milkyWayGeo && this.milkyWayTotalCount > 0) {
-      this.milkyWayGeo.setDrawRange(0, Math.max(100, Math.floor(this.milkyWayTotalCount * this.milkyWayDensity)));
+    if (this.milkyWaySectors.length > 0) {
+      for (const s of this.milkyWaySectors) {
+        s.geo.setDrawRange(0, Math.max(12, Math.floor(s.totalCount * this.milkyWayDensity)));
+      }
     }
-    if (this.dustLaneGeo && this.dustLaneTotalCount > 0) {
-      this.dustLaneGeo.setDrawRange(0, Math.max(20, Math.floor(this.dustLaneTotalCount * this.milkyWayDensity)));
+    if (this.dustLaneSectors.length > 0) {
+      for (const s of this.dustLaneSectors) {
+        s.geo.setDrawRange(0, Math.max(4, Math.floor(s.totalCount * this.milkyWayDensity)));
+      }
     }
     if (this.deepFieldGeo && this.deepFieldTotalCount > 0) {
       this.deepFieldGeo.setDrawRange(0, Math.max(40, Math.floor(this.deepFieldTotalCount * this.milkyWayDensity)));
@@ -548,9 +589,12 @@ export class GalaxyLayer implements UniverseSceneLayer {
         : 0;
     }
 
-    // Sculpted 3D Milky Way anchored at Sagittarius A*
+    // Sculpted 8-Sector 3D Milky Way anchored at Sagittarius A* (sector-by-sector view-cone culling!)
     const sgrRel = worldToCameraRelative(GALACTIC_CENTER_WORLD_POS, camPos);
     this.galaxyGroup.position.set(sgrRel.x, sgrRel.y, sgrRel.z);
+    this.galaxyGroup.rotation.set(1.02, 0.28 + ctx.elapsedSec * 0.0042, -0.35);
+    this.galaxyGroup.updateMatrixWorld(false);
+
     if (this.milkyWayMaterial) {
       this.milkyWayMaterial.uniforms.uTime.value = ctx.elapsedSec;
       this.milkyWayMaterial.uniforms.uPixelRatio.value = dpr;
@@ -566,12 +610,63 @@ export class GalaxyLayer implements UniverseSceneLayer {
         : 0;
     }
 
-    // Interstellar / Gargantua-class Sagittarius A*
-    this.blackHole.update(ctx.elapsedSec, sgrRel);
+    if (this.layerPrefs.milkyWay) {
+      for (let i = 0; i < this.milkyWaySectors.length; i++) {
+        const sec = this.milkyWaySectors[i];
+        this.tmpSectorWorld.copy(sec.centroidLocal).applyQuaternion(this.galaxyGroup.quaternion);
+        const vis = isSphereInViewCone(
+          sgrRel.x + this.tmpSectorWorld.x,
+          sgrRel.y + this.tmpSectorWorld.y,
+          sgrRel.z + this.tmpSectorWorld.z,
+          sec.boundingRadiusKm,
+          ctx.viewCone,
+        );
+        sec.points.visible = recordCullDecision(ctx.cullStats, vis);
+      }
+      for (let i = 0; i < this.dustLaneSectors.length; i++) {
+        const dSec = this.dustLaneSectors[i];
+        this.tmpSectorWorld.copy(dSec.centroidLocal).applyQuaternion(this.galaxyGroup.quaternion);
+        const vis = isSphereInViewCone(
+          sgrRel.x + this.tmpSectorWorld.x,
+          sgrRel.y + this.tmpSectorWorld.y,
+          sgrRel.z + this.tmpSectorWorld.z,
+          dSec.boundingRadiusKm,
+          ctx.viewCone,
+        );
+        dSec.points.visible = vis;
+      }
+    }
 
-    // 12 Deep-Sky Landmarks (8 Volumetric Nebulae, 3 Star Clusters, Andromeda M31)
+    // Interstellar / Gargantua-class Sagittarius A* with angular-size + view-cone LOD
+    const sgrDist = Math.hypot(sgrRel.x, sgrRel.y, sgrRel.z);
+    const sgrInCone = isSphereInViewCone(
+      sgrRel.x,
+      sgrRel.y,
+      sgrRel.z,
+      this.blackHole.boundRadiusKm,
+      ctx.viewCone,
+    );
+    const sgrAng = computeAngularSizeRad(sgrDist, this.blackHole.boundRadiusKm * 0.72);
+    const runRaymarch = sgrInCone && sgrAng >= BLACK_HOLE_RAYMARCH_MIN_RAD;
+    recordCullDecision(ctx.cullStats, sgrInCone);
+    this.blackHole.setRaymarchVisible(runRaymarch);
+    this.blackHole.update(ctx.elapsedSec, sgrRel);
+    this.sgrBeacon.visible = sgrInCone && !runRaymarch;
+    if (this.sgrBeacon.visible) {
+      this.sgrBeacon.position.set(sgrRel.x, sgrRel.y, sgrRel.z);
+      this.sgrBeacon.scale.setScalar(Math.max(4e9, sgrDist * 0.032));
+    }
+
+    // 17 Deep-Sky Landmarks (8 Volumetric Nebulae, 3 Star Clusters, 6 Local Group Galaxies)
+    const nebVisibleBase = (this.layerPrefs.milkyWay || this.layerPrefs.stars) && this.nebulaeEnabled;
     for (const neb of this.nebulaEntries) {
       const nRel = worldToCameraRelative(neb.worldPos, camPos);
+      const inCone =
+        nebVisibleBase &&
+        isSphereInViewCone(nRel.x, nRel.y, nRel.z, neb.radiusKm * 1.45, ctx.viewCone);
+      neb.group.visible = recordCullDecision(ctx.cullStats, inCone);
+      if (!inCone) continue;
+
       neb.group.position.set(nRel.x, nRel.y, nRel.z);
       const dist = Math.hypot(nRel.x, nRel.y, nRel.z);
       const isGalaxy = neb.deepSkyKind === 'galaxy';
@@ -881,6 +976,30 @@ export class GalaxyLayer implements UniverseSceneLayer {
     const outerSlate = new THREE.Color('#283c63');
     const tmp = new THREE.Color();
 
+    const sectorsPos: number[][] = Array.from({ length: MILKY_WAY_SECTORS }, () => []);
+    const sectorsCol: number[][] = Array.from({ length: MILKY_WAY_SECTORS }, () => []);
+    const sectorsSize: number[][] = Array.from({ length: MILKY_WAY_SECTORS }, () => []);
+    const sectorsHdr: number[][] = Array.from({ length: MILKY_WAY_SECTORS }, () => []);
+
+    const pushStar = (
+      rNorm: number,
+      angle: number,
+      height: number,
+      r: number,
+      g: number,
+      b: number,
+      size: number,
+      hdr: number,
+    ): void => {
+      const wrapped = ((angle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+      const secIdx = Math.min(MILKY_WAY_SECTORS - 1, Math.floor((wrapped / (Math.PI * 2)) * MILKY_WAY_SECTORS));
+      const radKm = rNorm * MILKY_WAY_SPIRAL_RADIUS_KM;
+      sectorsPos[secIdx].push(Math.cos(angle) * radKm, height, Math.sin(angle) * radKm);
+      sectorsCol[secIdx].push(r, g, b);
+      sectorsSize[secIdx].push(size);
+      sectorsHdr[secIdx].push(hdr);
+    };
+
     let ptr = 0;
 
     // 1. Sculpted 3D Galactic Bar & Elliptical Bulge
@@ -893,22 +1012,21 @@ export class GalaxyLayer implements UniverseSceneLayer {
       const rz = bx * Math.sin(barAngle) + bz * Math.cos(barAngle);
       const rNorm = Math.hypot(rx, rz);
 
-      radii[ptr] = rNorm;
-      angles[ptr] = Math.atan2(rz, rx);
-      heights[ptr] = by * MILKY_WAY_SPIRAL_RADIUS_KM;
-
       tmp.copy(bulgeHot).lerp(bulgeGold, Math.min(1, rNorm * 4.5));
       const j = 0.62 + rand() * 0.38;
-      colors[ptr * 3] = tmp.r * j;
-      colors[ptr * 3 + 1] = tmp.g * j;
-      colors[ptr * 3 + 2] = tmp.b * j;
-
-      sizes[ptr] = 3.2 + rand() * 6.0;
-      hdrs[ptr] = rNorm < 0.08 ? 1.55 + rand() * 0.55 : 0.92 + rand() * 0.55;
+      pushStar(
+        rNorm,
+        Math.atan2(rz, rx),
+        by * MILKY_WAY_SPIRAL_RADIUS_KM,
+        tmp.r * j,
+        tmp.g * j,
+        tmp.b * j,
+        3.2 + rand() * 6.0,
+        rNorm < 0.08 ? 1.55 + rand() * 0.55 : 0.92 + rand() * 0.55,
+      );
     }
 
-    // 2. Four Articulated 3D Spiral Arms (Perseus, Orion-Cygnus, Sagittarius-Carina, Scutum-Centaurus)
-    //    with authentic vertical z-thickness and glowing H-II star-forming knots
+    // 2. Four Articulated 3D Spiral Arms
     for (let i = 0; i < armCount; i++, ptr++) {
       const armIndex = i % arms;
       const rNorm = 0.06 + Math.pow(rand(), 1.32) * 0.94;
@@ -917,12 +1035,7 @@ export class GalaxyLayer implements UniverseSceneLayer {
       const spreadSigma = 0.14 + rNorm * 0.24;
       const isKnot = rand() < 0.10;
       const spread = gaussPair(rand) * (isKnot ? spreadSigma * 0.42 : spreadSigma);
-
-      radii[ptr] = rNorm;
-      angles[ptr] = armBase + spiralTwist + spread;
-      // Flare disk thickness subtly outward while keeping crisp 3D depth
       const zScale = 0.018 + 0.042 * Math.exp(-rNorm * 3.8) + 0.016 * rNorm;
-      heights[ptr] = gaussPair(rand) * MILKY_WAY_SPIRAL_RADIUS_KM * zScale;
 
       if (isKnot) {
         tmp.copy(rand() < 0.65 ? h2Rose : armCyan);
@@ -935,12 +1048,16 @@ export class GalaxyLayer implements UniverseSceneLayer {
       }
 
       const j = 0.48 + rand() * 0.52;
-      colors[ptr * 3] = tmp.r * j;
-      colors[ptr * 3 + 1] = tmp.g * j;
-      colors[ptr * 3 + 2] = tmp.b * j;
-
-      sizes[ptr] = isKnot ? 5.2 + rand() * 6.5 : 2.2 + rand() * 4.4;
-      hdrs[ptr] = isKnot ? 1.38 + rand() * 0.55 : rNorm < 0.22 ? 1.05 : 0.68 + rand() * 0.42;
+      pushStar(
+        rNorm,
+        armBase + spiralTwist + spread,
+        gaussPair(rand) * MILKY_WAY_SPIRAL_RADIUS_KM * zScale,
+        tmp.r * j,
+        tmp.g * j,
+        tmp.b * j,
+        isKnot ? 5.2 + rand() * 6.5 : 2.2 + rand() * 4.4,
+        isKnot ? 1.38 + rand() * 0.55 : rNorm < 0.22 ? 1.05 : 0.68 + rand() * 0.42,
+      );
     }
 
     // 3. Spherical 3D Halo & Open Cluster Mist
@@ -948,34 +1065,25 @@ export class GalaxyLayer implements UniverseSceneLayer {
       const rNorm = 0.12 + Math.pow(rand(), 1.1) * 0.92;
       const theta = rand() * Math.PI * 2;
       const phi = Math.asin(rand() * 2 - 1);
-      radii[ptr] = Math.cos(phi) * rNorm;
-      angles[ptr] = theta;
-      heights[ptr] = Math.sin(phi) * rNorm * MILKY_WAY_SPIRAL_RADIUS_KM * 0.42;
-
       tmp.copy(rand() < 0.45 ? bulgeGold : outerSlate);
       const j = 0.28 + rand() * 0.45;
-      colors[ptr * 3] = tmp.r * j;
-      colors[ptr * 3 + 1] = tmp.g * j;
-      colors[ptr * 3 + 2] = tmp.b * j;
-      sizes[ptr] = 2.0 + rand() * 3.0;
-      hdrs[ptr] = 0.55 + rand() * 0.45;
+      pushStar(
+        Math.cos(phi) * rNorm,
+        theta,
+        Math.sin(phi) * rNorm * MILKY_WAY_SPIRAL_RADIUS_KM * 0.42,
+        tmp.r * j,
+        tmp.g * j,
+        tmp.b * j,
+        2.0 + rand() * 3.0,
+        0.55 + rand() * 0.45,
+      );
     }
-
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(dummyPos, 3));
-    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    geo.setAttribute('aRadius', new THREE.BufferAttribute(radii, 1));
-    geo.setAttribute('aAngle', new THREE.BufferAttribute(angles, 1));
-    geo.setAttribute('aHeight', new THREE.BufferAttribute(heights, 1));
-    geo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
-    geo.setAttribute('aHdr', new THREE.BufferAttribute(hdrs, 1));
 
     const mat = new THREE.ShaderMaterial({
       uniforms: {
         uTime: { value: 0 },
         uPixelRatio: { value: 1 },
         uOpacity: { value: 0.45 },
-        uSpiralRadiusKm: { value: MILKY_WAY_SPIRAL_RADIUS_KM },
       },
       vertexShader: MILKYWAY_VERT,
       fragmentShader: MILKYWAY_FRAG,
@@ -985,51 +1093,65 @@ export class GalaxyLayer implements UniverseSceneLayer {
       depthTest: true,
       blending: THREE.AdditiveBlending,
     });
-
-    this.milkyWayGeo = geo;
-    this.milkyWayTotalCount = totalStars;
-    geo.setDrawRange(0, Math.floor(totalStars * this.milkyWayDensity));
     this.milkyWayMaterial = mat;
-    const pts = new THREE.Points(geo, mat);
-    pts.frustumCulled = false;
+    this.disposables.push(mat);
 
-    // Interleaved dark absorbing volumetric dust lanes along concave inner arm edges
+    const buildSectorPoints = (
+      posArr: number[],
+      colArr: number[],
+      sizeArr: number[],
+      hdrArr: number[],
+      material: THREE.ShaderMaterial,
+      targetList: GalaxySectorEntry[],
+    ): void => {
+      const count = sizeArr.length;
+      if (count === 0) return;
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(posArr, 3));
+      geo.setAttribute('color', new THREE.Float32BufferAttribute(colArr, 3));
+      geo.setAttribute('aSize', new THREE.Float32BufferAttribute(sizeArr, 1));
+      geo.setAttribute('aHdr', new THREE.Float32BufferAttribute(hdrArr, 1));
+      geo.computeBoundingSphere();
+      geo.setDrawRange(0, Math.max(8, Math.floor(count * this.milkyWayDensity)));
+      const pts = new THREE.Points(geo, material);
+      pts.frustumCulled = false;
+      this.galaxyGroup.add(pts);
+      this.disposables.push(geo);
+      const bs = geo.boundingSphere!;
+      targetList.push({
+        points: pts,
+        geo,
+        totalCount: count,
+        centroidLocal: bs.center.clone(),
+        boundingRadiusKm: Math.max(5e10, bs.radius),
+      });
+    };
+
+    // Interleaved dark absorbing volumetric dust lanes split into 8 sectors
     const dustCount = quality === 'balanced' ? 1_400 : 2_600;
-    const dDummy = new Float32Array(dustCount * 3);
-    const dCol = new Float32Array(dustCount * 3);
-    const dRad = new Float32Array(dustCount);
-    const dAng = new Float32Array(dustCount);
-    const dH = new Float32Array(dustCount);
-    const dSize = new Float32Array(dustCount);
-    const dHdr = new Float32Array(dustCount);
+    const dPos: number[][] = Array.from({ length: MILKY_WAY_SECTORS }, () => []);
+    const dCol: number[][] = Array.from({ length: MILKY_WAY_SECTORS }, () => []);
+    const dSize: number[][] = Array.from({ length: MILKY_WAY_SECTORS }, () => []);
+    const dHdr: number[][] = Array.from({ length: MILKY_WAY_SECTORS }, () => []);
     for (let i = 0; i < dustCount; i++) {
       const armIndex = i % arms;
       const rNorm = 0.14 + Math.pow(rand(), 1.2) * 0.80;
       const armBase = (armIndex / arms) * Math.PI * 2;
       const twist = Math.log(1 + rNorm * 5.2) * 2.95 - 0.18;
-      dRad[i] = rNorm;
-      dAng[i] = armBase + twist + gaussPair(rand) * 0.09;
-      dH[i] = gaussPair(rand) * MILKY_WAY_SPIRAL_RADIUS_KM * 0.015;
-      dCol[i * 3] = 0.012;
-      dCol[i * 3 + 1] = 0.016;
-      dCol[i * 3 + 2] = 0.026;
-      dSize[i] = 18.0 + rand() * 14.0;
-      dHdr[i] = 1.0;
+      const angle = armBase + twist + gaussPair(rand) * 0.09;
+      const wrapped = ((angle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+      const secIdx = Math.min(MILKY_WAY_SECTORS - 1, Math.floor((wrapped / (Math.PI * 2)) * MILKY_WAY_SECTORS));
+      const radKm = rNorm * MILKY_WAY_SPIRAL_RADIUS_KM;
+      dPos[secIdx].push(Math.cos(angle) * radKm, gaussPair(rand) * MILKY_WAY_SPIRAL_RADIUS_KM * 0.015, Math.sin(angle) * radKm);
+      dCol[secIdx].push(0.012, 0.016, 0.026);
+      dSize[secIdx].push(18.0 + rand() * 14.0);
+      dHdr[secIdx].push(1.0);
     }
-    const dGeo = new THREE.BufferGeometry();
-    dGeo.setAttribute('position', new THREE.BufferAttribute(dDummy, 3));
-    dGeo.setAttribute('color', new THREE.BufferAttribute(dCol, 3));
-    dGeo.setAttribute('aRadius', new THREE.BufferAttribute(dRad, 1));
-    dGeo.setAttribute('aAngle', new THREE.BufferAttribute(dAng, 1));
-    dGeo.setAttribute('aHeight', new THREE.BufferAttribute(dH, 1));
-    dGeo.setAttribute('aSize', new THREE.BufferAttribute(dSize, 1));
-    dGeo.setAttribute('aHdr', new THREE.BufferAttribute(dHdr, 1));
     const dMat = new THREE.ShaderMaterial({
       uniforms: {
         uTime: { value: 0 },
         uPixelRatio: { value: 1 },
         uOpacity: { value: 0.35 },
-        uSpiralRadiusKm: { value: MILKY_WAY_SPIRAL_RADIUS_KM },
       },
       vertexShader: MILKYWAY_VERT,
       fragmentShader: DUST_LANE_FRAG,
@@ -1039,17 +1161,17 @@ export class GalaxyLayer implements UniverseSceneLayer {
       depthTest: true,
       blending: THREE.NormalBlending,
     });
-    this.dustLaneGeo = dGeo;
-    this.dustLaneTotalCount = dustCount;
-    dGeo.setDrawRange(0, Math.floor(dustCount * this.milkyWayDensity));
     this.dustLaneMaterial = dMat;
-    const dustPts = new THREE.Points(dGeo, dMat);
-    dustPts.frustumCulled = false;
+    this.disposables.push(dMat);
 
     // Tilted ~60° relative to the ecliptic plane
     this.galaxyGroup.rotation.set(1.02, 0.28, -0.35);
-    this.galaxyGroup.add(dustPts, pts);
-    this.disposables.push(geo, mat, dGeo, dMat);
+    for (let s = 0; s < MILKY_WAY_SECTORS; s++) {
+      buildSectorPoints(dPos[s], dCol[s], dSize[s], dHdr[s], dMat, this.dustLaneSectors);
+      buildSectorPoints(sectorsPos[s], sectorsCol[s], sectorsSize[s], sectorsHdr[s], mat, this.milkyWaySectors);
+    }
+    // Unused locals guard
+    void radii; void angles; void heights; void sizes; void hdrs; void dummyPos; void colors;
   }
 
   private buildDeepSkyLandmarks(quality: QualityProfile): void {
@@ -1260,17 +1382,28 @@ export class GalaxyLayer implements UniverseSceneLayer {
         const coreC = new THREE.Color(pal.coreColor);
         const outC = new THREE.Color(pal.accentColor);
         const tmp = new THREE.Color();
+        const poissonPts =
+          def.id === 'pleiades'
+            ? sampleDiskPoissonPoints(def.radiusKm * 0.72, def.radiusKm * 0.19, 9, 45045)
+            : [];
         for (let i = 0; i < starCount; i++) {
-          const u = hashFloat(nIdx * 1000 + i * 7);
-          const v = hashFloat(nIdx * 1000 + i * 13);
-          const theta = u * Math.PI * 2;
-          const phi = Math.acos(2 * v - 1);
-          const rPow = def.id === 'pleiades' ? 0.95 : 2.15;
-          const rr = Math.pow(hashFloat(nIdx * 1000 + i * 19), rPow) * def.radiusKm * 0.95;
-          cPos[i * 3] = Math.sin(phi) * Math.cos(theta) * rr;
-          cPos[i * 3 + 1] = Math.cos(phi) * rr;
-          cPos[i * 3 + 2] = Math.sin(phi) * Math.sin(theta) * rr;
-          tmp.copy(coreC).lerp(outC, rr / def.radiusKm);
+          if (i < poissonPts.length) {
+            cPos[i * 3] = poissonPts[i].x;
+            cPos[i * 3 + 1] = (hashFloat(i * 31) - 0.5) * def.radiusKm * 0.22;
+            cPos[i * 3 + 2] = poissonPts[i].y;
+          } else {
+            const u = hashFloat(nIdx * 1000 + i * 7);
+            const v = hashFloat(nIdx * 1000 + i * 13);
+            const theta = u * Math.PI * 2;
+            const phi = Math.acos(2 * v - 1);
+            const rPow = def.id === 'pleiades' ? 0.95 : 2.15;
+            const rr = Math.pow(hashFloat(nIdx * 1000 + i * 19), rPow) * def.radiusKm * 0.95;
+            cPos[i * 3] = Math.sin(phi) * Math.cos(theta) * rr;
+            cPos[i * 3 + 1] = Math.cos(phi) * rr;
+            cPos[i * 3 + 2] = Math.sin(phi) * Math.sin(theta) * rr;
+          }
+          const rDist = Math.hypot(cPos[i * 3], cPos[i * 3 + 1], cPos[i * 3 + 2]);
+          tmp.copy(coreC).lerp(outC, Math.min(1, rDist / def.radiusKm));
           cCol[i * 3] = tmp.r;
           cCol[i * 3 + 1] = tmp.g;
           cCol[i * 3 + 2] = tmp.b;

@@ -43,7 +43,7 @@ uniform vec3 uEarthshineColor;
 uniform vec3 uSunDir;
 uniform vec3 uEarthDir;
 uniform float uMetalness;
-uniform float uGridMode; // 0 = hull, 1 = golden solar array, 2 = radiator fins
+uniform float uGridMode; // 0 = hull, 1 = golden solar array (alpha-masked truss cutout), 2 = radiator fins
 uniform float uEmissive;
 
 varying vec2 vUv;
@@ -57,23 +57,39 @@ void main() {
   vec3 E = normalize(uEarthDir);
 
   vec3 albedo = uBaseColor;
+  float edgeMask = 0.0;
   if (uGridMode > 0.5 && uGridMode < 1.5) {
-    // Iconic golden/copper photovoltaic solar-array wings with crisp dark cell grid
+    // Iconic golden/copper photovoltaic wings with crisp alpha-masked truss cutouts
     float gx = abs(fract(vUv.x * 16.0) - 0.5);
     float gy = abs(fract(vUv.y * 6.0) - 0.5);
+    float mastCut = step(0.42, abs(vUv.x - 0.5)) * step(0.43, gy);
+    if (mastCut > 0.5) discard;
     float line = step(0.42, gx) + step(0.40, gy);
-    albedo = mix(uBaseColor, vec3(0.08, 0.06, 0.04), clamp(line, 0.0, 1.0) * 0.65);
+    albedo = mix(uBaseColor, vec3(0.06, 0.05, 0.03), clamp(line, 0.0, 1.0) * 0.72);
     float sheen = 0.85 + 0.30 * sin(vUv.y * 28.0);
     albedo *= sheen;
+    edgeMask = clamp(step(0.41, gx) + step(0.39, gy), 0.0, 1.0);
   } else if (uGridMode >= 1.5) {
-    // White corrugated thermal radiator panels
+    // White corrugated thermal radiator panels with crisp seam wear
     float rib = 0.88 + 0.12 * sin(vUv.x * 48.0);
     albedo *= rib;
+    edgeMask = smoothstep(0.38, 0.5, abs(fract(vUv.x * 8.0) - 0.5));
+  } else {
+    // Structural hull panel edge wear along module seams & high-curvature grazing edges
+    float seam = max(
+      smoothstep(0.44, 0.5, abs(fract(vUv.x * 6.0) - 0.5)),
+      smoothstep(0.44, 0.5, abs(fract(vUv.y * 4.0) - 0.5))
+    );
+    edgeMask = seam * 0.85;
   }
 
   float ndl = max(dot(N, L), 0.0);
-  float earthFill = max(dot(N, E), 0.0) * 0.34;
-  float rim = pow(1.0 - max(dot(N, V), 0.0), 3.0) * 0.24;
+  // Cheap 1-line analytical Earthshine bounce on orbital shadow side
+  float earthFill = max(dot(N, E), 0.0) * 0.40;
+  float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.0);
+  float rim = fresnel * 0.28;
+  // Metallic edge wear catchlight along sharp panel seams & silhouettes
+  float edgeWear = (edgeMask * 0.32 + smoothstep(0.55, 0.92, fresnel) * 0.48) * uMetalness;
 
   vec3 H = normalize(L + V);
   float specPow = mix(24.0, 56.0, uMetalness);
@@ -84,6 +100,7 @@ void main() {
     albedo * uEarthshineColor * earthFill +
     vec3(0.95, 0.96, 1.0) * spec +
     mix(vec3(0.62, 0.82, 1.0), uBaseColor, 0.35) * rim +
+    vec3(0.92, 0.96, 1.0) * edgeWear * (0.25 + 0.75 * ndl) +
     uBaseColor * uEmissive;
 
   gl_FragColor = vec4(lit, 1.0);

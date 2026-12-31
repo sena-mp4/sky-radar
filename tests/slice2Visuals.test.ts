@@ -211,20 +211,42 @@ describe('Unified full-screen ASCII lens, Gargantua black hole, and 3D galaxy vi
     expect(land[1]).toBeGreaterThan(land[0]);
   });
 
-  it('includes explicit Three.js logarithmicDepthBuffer chunks across all custom shaders including Gargantua black hole', () => {
+  it('includes explicit Three.js logarithmicDepthBuffer chunks and v1.1 cinematic shader uniforms', () => {
     const shaderFiles = [
       'src/renderer/ascii/asciiSurfaceMaterial.ts',
       'src/renderer/ascii/earthAsciiMaterial.ts',
       'src/renderer/layers/blackHoleMesh.ts',
       'src/renderer/layers/galaxyLayer.ts',
       'src/renderer/layers/solarLayer.ts',
+      'src/renderer/layers/orbitalTrafficLayer.ts',
+      'src/renderer/layers/vfxLayer.ts',
+      'src/renderer/layers/issModel.ts',
     ];
     for (const rel of shaderFiles) {
       const src = fs.readFileSync(path.resolve(rel), 'utf8');
-      expect(src).toContain('#include <logdepthbuf_pars_vertex>');
-      expect(src).toContain('#include <logdepthbuf_vertex>');
-      expect(src).toContain('#include <logdepthbuf_pars_fragment>');
-      expect(src).toContain('#include <logdepthbuf_fragment>');
+      expect(src, rel).toContain('#include <logdepthbuf_pars_vertex>');
+      expect(src, rel).toContain('#include <logdepthbuf_vertex>');
+      expect(src, rel).toContain('#include <logdepthbuf_pars_fragment>');
+      expect(src, rel).toContain('#include <logdepthbuf_fragment>');
+    }
+
+    const surfaceSrc = fs.readFileSync(
+      path.resolve('src/renderer/ascii/asciiSurfaceMaterial.ts'),
+      'utf8',
+    );
+    for (const sym of [
+      'uBodyFeatureId',
+      'uMoonShadowPos',
+      'uPlanetshineDir',
+      'uPlanetshineColor',
+      'uSssStrength',
+      'uEdgeWearStrength',
+      'uAoStrength',
+      'uFlowSpeed',
+      'uRingStyle',
+      'uAlphaMask',
+    ]) {
+      expect(surfaceSrc, sym).toContain(sym);
     }
 
     const bhSrc = fs.readFileSync(path.resolve('src/renderer/layers/blackHoleMesh.ts'), 'utf8');

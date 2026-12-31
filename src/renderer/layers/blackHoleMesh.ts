@@ -27,7 +27,9 @@ export interface BlackHoleOptions {
 export interface BlackHoleHandle {
   readonly group: THREE.Group;
   readonly pickMesh: THREE.Mesh;
+  readonly boundRadiusKm: number;
   update(elapsedSec: number, relPosToCamera: { x: number; y: number; z: number }): void;
+  setRaymarchVisible(visible: boolean): void;
   setMaxSteps(steps: number): void;
   dispose(): void;
 }
@@ -102,11 +104,19 @@ vec3 sampleDiskColor(vec3 hitPos, vec3 rayDir, float hitCount) {
   float radialFade = smoothstep(0.0, 0.06, rNorm) * pow(1.0 - rNorm, 1.35);
 
   float phi = atan(hitPos.z, hitPos.x);
-  // Differential Keplerian shear: inner plasma whips around much faster than outer edge
+  // Dual-phase flow-map tangential shear distortion (non-looping Keplerian plasma advection)
   float shear = phi + uTime * (1.25 / pow(max(r * 0.36, 0.4), 0.72)) + log(max(r, 1.0)) * 4.4;
-  vec2 streakUv = vec2(cos(shear) * 1.9 + sin(shear) * 0.45, sin(shear) * 1.9) * (0.9 + rNorm * 0.85);
-  float swirlA = fbm2(streakUv + vec2(r * 0.55, -uTime * 0.14));
-  float swirlB = fbm2(vec2(shear * 2.6, r * 1.85 - uTime * 0.25));
+  float phaseA = fract(uTime * 0.14);
+  float phaseB = fract(phaseA + 0.5);
+  float flowBlend = abs(phaseA * 2.0 - 1.0);
+  vec2 flowDir = vec2(-sin(shear), cos(shear)) * (0.65 + (1.0 - rNorm) * 0.85);
+  vec2 baseUv = vec2(cos(shear) * 1.9 + sin(shear) * 0.45, sin(shear) * 1.9) * (0.9 + rNorm * 0.85);
+  float swirlA = mix(
+    fbm2(baseUv + flowDir * phaseA + vec2(r * 0.55, 0.0)),
+    fbm2(baseUv + flowDir * phaseB + vec2(r * 0.55, 1.7)),
+    flowBlend
+  );
+  float swirlB = fbm2(vec2(shear * 2.6, r * 1.85 - uTime * 0.25) + flowDir * 0.28);
   float fineRing = 0.62 + 0.38 * sin(r * 5.8 + swirlA * 4.2);
 
   float filaments = clamp(swirlA * 0.58 + swirlB * 0.42, 0.0, 1.0);
@@ -212,13 +222,14 @@ void main() {
     accumAlpha = clamp(accumAlpha + photonRing * 0.92, 0.0, 1.0);
   }
 
-  // 4. Subtle Einstein-ring background light distortion halo around outer shadow
+  // 4. Subtle volumetric Einstein-ring light distortion sheen around outer shadow
   if (!absorbed) {
     float bend = length(rd - rdInit);
-    float einstein = smoothstep(0.32, 1.45, bend) * exp(-pow((minR - 2.8) * 0.65, 2.0));
+    float einstein = smoothstep(0.28, 1.42, bend) * exp(-pow((minR - 2.75) * 0.60, 2.0));
+    float sheen = 0.82 + 0.18 * sin(atan(rd.y, rd.x) * 6.0 + uTime * 0.35);
     if (einstein > 0.008) {
-      accum += uEinsteinColor * einstein * 0.42;
-      accumAlpha = clamp(accumAlpha + einstein * 0.45, 0.0, 1.0);
+      accum += uEinsteinColor * einstein * sheen * 0.52;
+      accumAlpha = clamp(accumAlpha + einstein * 0.48, 0.0, 1.0);
     }
   }
 
@@ -331,8 +342,9 @@ export function createBlackHoleObject(options: BlackHoleOptions): BlackHoleHandl
 
   // Twin relativistic X-ray polar jets for stellar-mass black hole Cygnus X-1
   const jetMaterials: THREE.ShaderMaterial[] = [];
+  let jetPivotRef: THREE.Group | null = null;
   if (isStellar) {
-    const jetGeo = new THREE.CylinderGeometry(1.15, 0.14, 22.0, 20, 1, true);
+    const jetGeo = new THREE.CylinderGeometry(1.45, 0.14, 24.0, 22, 1, true);
     const jetMat = new THREE.ShaderMaterial({
       uniforms: {
         uTime: { value: 0 },
@@ -347,14 +359,15 @@ export function createBlackHoleObject(options: BlackHoleOptions): BlackHoleHandl
       side: THREE.DoubleSide,
     });
     const topJet = new THREE.Mesh(jetGeo, jetMat);
-    topJet.position.set(0, 11.4, 0);
+    topJet.position.set(0, 12.2, 0);
     const botJet = new THREE.Mesh(jetGeo, jetMat);
     botJet.rotation.x = Math.PI;
-    botJet.position.set(0, -11.4, 0);
+    botJet.position.set(0, -12.2, 0);
     const jetPivot = new THREE.Group();
     jetPivot.scale.setScalar(eventHorizonRadiusKm);
     jetPivot.add(topJet, botJet);
     group.add(jetPivot);
+    jetPivotRef = jetPivot;
     jetMaterials.push(jetMat);
     disposables.push(jetGeo, jetMat);
   }
@@ -368,12 +381,15 @@ export function createBlackHoleObject(options: BlackHoleOptions): BlackHoleHandl
 
   const invQuat = new THREE.Quaternion();
   const camLocal = new THREE.Vector3();
+  let raymarchActive = true;
 
   return {
     group,
     pickMesh,
+    boundRadiusKm: eventHorizonRadiusKm * BH_BOUND_RADIUS,
     update(elapsedSec: number, relPosToCamera: { x: number; y: number; z: number }): void {
       group.position.set(relPosToCamera.x, relPosToCamera.y, relPosToCamera.z);
+      if (!raymarchActive) return;
       // Camera is pinned at (0,0,0), so vector from black hole center to camera is -relPosToCamera
       invQuat.copy(group.quaternion).invert();
       camLocal
@@ -386,6 +402,12 @@ export function createBlackHoleObject(options: BlackHoleOptions): BlackHoleHandl
       for (const jm of jetMaterials) {
         jm.uniforms.uTime.value = elapsedSec;
       }
+    },
+    setRaymarchVisible(visible: boolean): void {
+      raymarchActive = visible;
+      bhMesh.visible = visible;
+      coreMesh.visible = visible;
+      if (jetPivotRef) jetPivotRef.visible = visible;
     },
     setMaxSteps(steps: number): void {
       bhMat.uniforms.uMaxSteps.value = Math.max(16, Math.min(76, Math.round(steps)));

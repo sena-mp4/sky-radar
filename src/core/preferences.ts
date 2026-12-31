@@ -47,6 +47,7 @@ export interface QualityPresetPatch {
   atmosphereEnabled: boolean;
   vfxEnabled: boolean;
   aurorasEnabled: boolean;
+  viewConeCulling: boolean;
 }
 
 export interface AppPreferences {
@@ -68,6 +69,7 @@ export interface AppPreferences {
   atmosphereEnabled: boolean;
   vfxEnabled: boolean;
   aurorasEnabled: boolean;
+  viewConeCulling: boolean;
   spaceWeatherEnabled: boolean;
   showFps: boolean;
   layers: LayerPreferences;
@@ -91,6 +93,7 @@ export const QUALITY_PRESET_PATCHES: Readonly<Record<QualityProfile, QualityPres
     atmosphereEnabled: true,
     vfxEnabled: true,
     aurorasEnabled: true,
+    viewConeCulling: true,
   },
   high: {
     renderScale: 0.9,
@@ -105,6 +108,7 @@ export const QUALITY_PRESET_PATCHES: Readonly<Record<QualityProfile, QualityPres
     atmosphereEnabled: true,
     vfxEnabled: true,
     aurorasEnabled: true,
+    viewConeCulling: true,
   },
   balanced: {
     renderScale: 0.75,
@@ -119,6 +123,7 @@ export const QUALITY_PRESET_PATCHES: Readonly<Record<QualityProfile, QualityPres
     atmosphereEnabled: true,
     vfxEnabled: false,
     aurorasEnabled: true,
+    viewConeCulling: true,
   },
   lite: {
     renderScale: 0.6,
@@ -133,6 +138,7 @@ export const QUALITY_PRESET_PATCHES: Readonly<Record<QualityProfile, QualityPres
     atmosphereEnabled: false,
     vfxEnabled: false,
     aurorasEnabled: false,
+    viewConeCulling: true,
   },
 };
 
@@ -163,6 +169,7 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   atmosphereEnabled: true,
   vfxEnabled: true,
   aurorasEnabled: true,
+  viewConeCulling: true,
   spaceWeatherEnabled: true,
   showFps: false,
   layers: {
@@ -300,6 +307,8 @@ export function sanitizePreferences(raw: unknown): AppPreferences {
     atmosphereEnabled,
     vfxEnabled: typeof r.vfxEnabled === 'boolean' ? r.vfxEnabled : qPatch.vfxEnabled,
     aurorasEnabled: typeof r.aurorasEnabled === 'boolean' ? r.aurorasEnabled : qPatch.aurorasEnabled,
+    viewConeCulling:
+      typeof r.viewConeCulling === 'boolean' ? r.viewConeCulling : qPatch.viewConeCulling,
     spaceWeatherEnabled:
       typeof r.spaceWeatherEnabled === 'boolean'
         ? r.spaceWeatherEnabled

@@ -43,7 +43,7 @@ export interface HudSnapshot {
   visualPreset: VisualPreset;
   asciiIntensity: number;
   prefs: AppPreferences;
-  perf: { fps: number; frameMs: number };
+  perf: { fps: number; frameMs: number; visibleCount: number; culledCount: number };
   spaceWeather: SpaceWeatherState;
   activeTourLabel: string | null;
 }
@@ -515,7 +515,11 @@ export class MinimalHud {
     this.weatherChip.textContent = `Kp ${snapshot.spaceWeather.kpIndex.toFixed(1)} · ${snapshot.spaceWeather.flareClass}`;
     this.fpsPill.hidden = !snapshot.prefs.showFps;
     if (snapshot.prefs.showFps) {
-      this.fpsPill.textContent = `${snapshot.perf.fps} FPS · ${snapshot.perf.frameMs.toFixed(1)}ms`;
+      const totalObjs = snapshot.perf.visibleCount + snapshot.perf.culledCount;
+      this.fpsPill.textContent =
+        totalObjs > 0
+          ? `${snapshot.perf.fps} FPS · ${snapshot.perf.visibleCount}/${totalObjs} vis`
+          : `${snapshot.perf.fps} FPS · ${snapshot.perf.frameMs.toFixed(1)}ms`;
     }
 
     this.tourPill.hidden = snapshot.activeTourLabel === null;

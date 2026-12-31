@@ -213,6 +213,7 @@ export class OptionsPanel {
       }),
       this.makeToggle('VFX Particles (Quarks)', (p) => p.vfxEnabled, (p, v) => { p.vfxEnabled = v; }),
       this.makeToggle('Auroras & Storms', (p) => p.aurorasEnabled, (p, v) => { p.aurorasEnabled = v; }),
+      this.makeToggle('Smart View-Cone Culling', (p) => p.viewConeCulling, (p, v) => { p.viewConeCulling = v; }),
     );
     gfxPane.append(switchGrid);
     this.tabPanes.set('graphics', gfxPane);
@@ -417,7 +418,7 @@ export class OptionsPanel {
 
   public sync(
     prefs: AppPreferences,
-    perf: { fps: number; frameMs: number },
+    perf: { fps: number; frameMs: number; visibleCount?: number; culledCount?: number },
     weather: SpaceWeatherState,
     activeTourLabel: string | null,
   ): void {
@@ -443,7 +444,11 @@ export class OptionsPanel {
       }
       s.valLabel.textContent = s.format(val);
     }
-    this.perfReadout.textContent = `${perf.fps} FPS · ${perf.frameMs.toFixed(1)} ms`;
+    const visTotal = (perf.visibleCount ?? 0) + (perf.culledCount ?? 0);
+    this.perfReadout.textContent =
+      visTotal > 0
+        ? `${perf.fps} FPS · ${perf.frameMs.toFixed(1)} ms · ${perf.visibleCount ?? 0}/${visTotal} vis`
+        : `${perf.fps} FPS · ${perf.frameMs.toFixed(1)} ms`;
     const srcTag = weather.source === 'live' ? 'NOAA' : 'Fallback';
     this.weatherBadge.textContent = `${srcTag} Kp ${weather.kpIndex.toFixed(1)} (${weather.geomagneticScale}) · ${weather.flareClass}`;
     this.tourStopBtn.hidden = activeTourLabel === null;

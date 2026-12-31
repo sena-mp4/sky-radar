@@ -61,6 +61,8 @@ describe('preferences & granular performance presets', () => {
     expect(applied[3].layers.atmosphere).toBe(false);
     expect(applied[3].vfxEnabled).toBe(false);
     expect(applied[3].aurorasEnabled).toBe(false);
+    expect(applied[0].viewConeCulling).toBe(true);
+    expect(applied[3].viewConeCulling).toBe(true);
 
     for (let i = 0; i < profiles.length; i++) {
       expect(applied[i].renderScale).toBe(QUALITY_PRESET_PATCHES[profiles[i]].renderScale);
@@ -88,6 +90,7 @@ describe('preferences & granular performance presets', () => {
     expect(sanitized.blackHoleSteps).toBe(16);
     expect(sanitized.maxDpr).toBe(2.0);
     expect(sanitized.atmosphereEnabled).toBe(false);
+    expect(sanitized.viewConeCulling).toBe(true);
     expect(sanitized.layers.orbits).toBe(false);
     expect(sanitized.camera.sensitivity).toBe(3.0);
     expect(sanitized.camera.zoomSensitivity).toBe(0.2);

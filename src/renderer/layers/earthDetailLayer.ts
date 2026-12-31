@@ -31,6 +31,7 @@ import {
 import { EARTH_AXIAL_TILT_RAD, getEarthRotationYRad } from '../../core/orbitalPropagation';
 import type { AppPreferences, LayerPreferences, VisualPreset } from '../../core/preferences';
 import { EARTH_RADIUS_KM, worldToCameraRelative } from '../../core/universeScale';
+import { isSphereInViewCone } from '../../core/viewCone';
 import { getPresetAsciiTuning } from '../ascii/asciiSurfaceMaterial';
 import {
   createEarthTileMaterial,
@@ -53,6 +54,9 @@ interface CachedTileEntry {
   readonly geometry: THREE.BufferGeometry;
   readonly handle: EarthTileMaterialHandle;
   readonly mesh: THREE.Mesh;
+  readonly centroidLocal: THREE.Vector3;
+  readonly patchRadiusUnit: number;
+  desiredVisible: boolean;
   colorTex: THREE.Texture | null;
   elevTex: THREE.Texture | null;
   colorReady: boolean;
@@ -165,6 +169,7 @@ export class EarthDetailLayer implements UniverseSceneLayer {
   private readonly tmpSunDir = new THREE.Vector3();
   private readonly tmpInvQuat = new THREE.Quaternion();
   private readonly tmpCamLocal = new THREE.Vector3();
+  private readonly tmpPatchWorld = new THREE.Vector3();
 
   constructor(
     registry: CelestialRegistry,
@@ -241,7 +246,10 @@ export class EarthDetailLayer implements UniverseSceneLayer {
     const altitudeKm = Math.max(0, distKm - EARTH_RADIUS_KM);
     const dive = computeAtmosphericDiveMix(altitudeKm);
 
-    if (dive.detailMix <= 0.01) {
+    if (
+      dive.detailMix <= 0.01 ||
+      !isSphereInViewCone(rel.x, rel.y, rel.z, EARTH_RADIUS_KM * 1.06, ctx.viewCone)
+    ) {
       this.group.visible = false;
       return;
     }
@@ -285,9 +293,30 @@ export class EarthDetailLayer implements UniverseSceneLayer {
       this.syncActiveTiles(desired);
     }
 
-    // Update shader uniforms on currently visible tile meshes
+    // Update shader uniforms only on tile patches inside the padded view-cone
+    const patchWorldScale = EARTH_RADIUS_KM * EARTH_TILE_RADIUS_SCALE;
     for (const entry of this.cache.values()) {
-      if (!entry.mesh.visible) continue;
+      if (!entry.desiredVisible) {
+        entry.mesh.visible = false;
+        continue;
+      }
+      this.tmpPatchWorld
+        .copy(entry.centroidLocal)
+        .applyQuaternion(this.earthPivot.quaternion)
+        .multiplyScalar(patchWorldScale);
+      const px = rel.x + this.tmpPatchWorld.x;
+      const py = rel.y + this.tmpPatchWorld.y;
+      const pz = rel.z + this.tmpPatchWorld.z;
+      const inCone = isSphereInViewCone(
+        px,
+        py,
+        pz,
+        entry.patchRadiusUnit * patchWorldScale * 1.15,
+        ctx.viewCone,
+      );
+      entry.mesh.visible = inCone;
+      if (!inCone) continue;
+
       const u = entry.handle.uniforms;
       u.uSunDir.value.copy(this.tmpSunDir);
       u.uTime.value = ctx.elapsedSec;
@@ -323,6 +352,7 @@ export class EarthDetailLayer implements UniverseSceneLayer {
 
     // Hide everything first, then reveal desired tiles + parent fallbacks for loading children
     for (const entry of this.cache.values()) {
+      entry.desiredVisible = false;
       entry.mesh.visible = false;
     }
 
@@ -340,6 +370,7 @@ export class EarthDetailLayer implements UniverseSceneLayer {
 
       // Show tile immediately (using local Earth texture or parent tile underneath while downloading)
       if (entry.colorReady || entry.colorFailed || coord.z <= 2) {
+        entry.desiredVisible = true;
         entry.mesh.visible = true;
         entry.mesh.renderOrder = 2 + coord.z;
       } else {
@@ -349,6 +380,7 @@ export class EarthDetailLayer implements UniverseSceneLayer {
           const pk = tileKey(ancestor.z, ancestor.x, ancestor.y);
           const pe = this.cache.get(pk);
           if (pe) {
+            pe.desiredVisible = true;
             pe.mesh.visible = true;
             pe.mesh.renderOrder = 2 + ancestor.z;
             break;
@@ -357,6 +389,7 @@ export class EarthDetailLayer implements UniverseSceneLayer {
         }
         // If no cached ancestor exists yet, still show this patch with local fallback texture
         if (!ancestor) {
+          entry.desiredVisible = true;
           entry.mesh.visible = true;
           entry.mesh.renderOrder = 2 + coord.z;
         }
@@ -389,12 +422,19 @@ export class EarthDetailLayer implements UniverseSceneLayer {
     mesh.renderOrder = 2 + coord.z;
     this.tileGroup.add(mesh);
 
+    const bs = geometry.boundingSphere;
+    const centroidLocal = bs ? bs.center.clone() : new THREE.Vector3(0, 1, 0);
+    const patchRadiusUnit = bs ? Math.max(0.05, bs.radius) : 1.0;
+
     return {
       key,
       coord,
       geometry,
       handle,
       mesh,
+      centroidLocal,
+      patchRadiusUnit,
+      desiredVisible: false,
       colorTex: null,
       elevTex: null,
       colorReady: false,
