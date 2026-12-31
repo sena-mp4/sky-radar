@@ -1,11 +1,14 @@
 /**
  * Pure camera kinematics rig (zero Three.js / DOM dependencies):
  *  1. Google-Earth Orbit with smooth inertia, manual tilt, and auto horizon tilt.
- *  2. Free Flight (WASD + Q/E + Shift boost) seamlessly sharing orientation.
- *  3. Cinematic curved-arc Spline Fly-To with instant cancellation on user input.
+ *  2. Horizon View Mode for sweeping low-altitude atmospheric limb glides.
+ *  3. Free Flight (WASD + Q/E + Shift boost) with speed gears and elastic
+ *     observable-universe boundary around Galactic Center (never escapes to NaN/void).
+ *  4. Cinematic curved-arc Spline Fly-To with instant cancellation on user input.
  */
 
 import {
+  OBSERVABLE_UNIVERSE_RADIUS_KM,
   Vec3D,
   addVec3,
   clamp,
@@ -13,6 +16,7 @@ import {
   computeAdaptiveZoomSpeed,
   crossVec3,
   distanceVec3,
+  dotVec3,
   lerpVec3,
   normalizeVec3,
   scaleVec3,
@@ -21,6 +25,14 @@ import {
 } from './universeScale';
 
 export type CameraControlMode = 'orbit' | 'free';
+export type ViewMode = 'orbit' | 'horizon' | 'free';
+export type FlightSpeedGear = 'precision' | 'cruise' | 'warp';
+
+export const FLIGHT_GEAR_MULTIPLIERS: Readonly<Record<FlightSpeedGear, number>> = {
+  precision: 0.25,
+  cruise: 1.0,
+  warp: 4.0,
+};
 
 export interface FlightInput {
   forward: number; // -1..1 (S/W)
@@ -35,6 +47,8 @@ export interface CameraPose {
   up: Vec3D;
   right: Vec3D;
   mode: CameraControlMode;
+  viewMode: ViewMode;
+  flightGear: FlightSpeedGear;
   focusId: string;
   distanceKm: number;
   altitudeKm: number;
@@ -42,6 +56,7 @@ export interface CameraPose {
   pitchRad: number;
   tiltDeg: number;
   isFlyingTo: boolean;
+  nearBoundary: boolean;
 }
 
 export interface FlyToState {
@@ -63,11 +78,17 @@ export interface CameraRigOptions {
   invertY?: boolean;
   autoTilt?: boolean;
   maxDistanceKm?: number;
+  boundaryCenter?: Vec3D;
+  boundaryRadiusKm?: number;
 }
 
 const MAX_PITCH_RAD = (85 * Math.PI) / 180;
-const MAX_TILT_RAD = (62 * Math.PI) / 180;
-const DEFAULT_MAX_DISTANCE_KM = 2.8e11;
+const MAX_TILT_RAD = (64 * Math.PI) / 180;
+const HORIZON_LOCK_TILT_RAD = (48 * Math.PI) / 180;
+const DEFAULT_MAX_DISTANCE_KM = 2.6e12;
+const BOUNDARY_SOFT_RATIO = 0.82;
+const BOUNDARY_ALERT_RATIO = 0.85;
+const BOUNDARY_HARD_RATIO = 0.995;
 
 function computeBasisFromAngles(yawRad: number, pitchRad: number): {
   forward: Vec3D;
@@ -100,6 +121,8 @@ function easeInOutCubic(t: number): number {
 
 export class CameraRig {
   private mode: CameraControlMode = 'orbit';
+  private viewMode: ViewMode = 'orbit';
+  private flightGear: FlightSpeedGear = 'cruise';
   private focusId: string;
   private focusPos: Vec3D = { x: 0, y: 0, z: 0 };
   private focusRadiusKm: number;
@@ -107,6 +130,8 @@ export class CameraRig {
   private invertY: boolean;
   private autoTilt: boolean;
   private maxDistanceKm: number;
+  private boundaryCenter: Vec3D;
+  private boundaryRadiusKm: number;
 
   // Orbit spherical state (camera direction from focus center)
   private orbitYaw = 0.65;
@@ -130,13 +155,14 @@ export class CameraRig {
   private currentForward: Vec3D = { x: 0, y: 0, z: -1 };
   private currentUp: Vec3D = { x: 0, y: 1, z: 0 };
   private currentRight: Vec3D = { x: 1, y: 0, z: 0 };
+  private nearBoundary = false;
 
   // Spline transition state
   private flyToState: FlyToState | null = null;
 
   constructor(options: CameraRigOptions = {}) {
     this.focusId = options.focusId ?? 'earth';
-    this.focusRadiusKm = Math.max(0.5, options.focusRadiusKm ?? 6_371);
+    this.focusRadiusKm = Math.max(0.05, options.focusRadiusKm ?? 6_371);
     const startDist = options.initialDistanceKm ?? this.focusRadiusKm * 3.8;
     this.orbitDistanceKm = startDist;
     this.targetDistanceKm = startDist;
@@ -144,6 +170,10 @@ export class CameraRig {
     this.invertY = options.invertY ?? false;
     this.autoTilt = options.autoTilt ?? true;
     this.maxDistanceKm = options.maxDistanceKm ?? DEFAULT_MAX_DISTANCE_KM;
+    this.boundaryCenter = options.boundaryCenter
+      ? { ...options.boundaryCenter }
+      : { x: 0, y: 0, z: 0 };
+    this.boundaryRadiusKm = options.boundaryRadiusKm ?? OBSERVABLE_UNIVERSE_RADIUS_KM;
     this.syncOrbitPose(this.focusPos);
   }
 
@@ -151,8 +181,40 @@ export class CameraRig {
     return this.mode;
   }
 
+  public getViewMode(): ViewMode {
+    return this.viewMode;
+  }
+
+  public getFlightGear(): FlightSpeedGear {
+    return this.flightGear;
+  }
+
+  public setFlightGear(gear: FlightSpeedGear): void {
+    this.flightGear = gear;
+  }
+
+  public cycleFlightGear(): FlightSpeedGear {
+    const order: FlightSpeedGear[] = ['precision', 'cruise', 'warp'];
+    const idx = order.indexOf(this.flightGear);
+    this.flightGear = order[(idx + 1) % order.length];
+    return this.flightGear;
+  }
+
   public getFocusId(): string {
     return this.focusId;
+  }
+
+  public setBoundary(center: Vec3D, radiusKm: number): void {
+    if (
+      Number.isFinite(center.x) &&
+      Number.isFinite(center.y) &&
+      Number.isFinite(center.z)
+    ) {
+      this.boundaryCenter = { ...center };
+    }
+    if (Number.isFinite(radiusKm) && radiusKm > 1e6) {
+      this.boundaryRadiusKm = radiusKm;
+    }
   }
 
   public setPreferences(prefs: {
@@ -182,6 +244,7 @@ export class CameraRig {
       this.freePitch = Math.asin(clamp(f.y, -0.999, 0.999));
       this.freeVel = { x: 0, y: 0, z: 0 };
       this.mode = 'free';
+      this.viewMode = 'free';
     } else {
       const offset = subVec3(this.currentPos, this.focusPos);
       const dist = Math.max(this.getMinDistanceKm(), Math.hypot(offset.x, offset.y, offset.z));
@@ -195,7 +258,32 @@ export class CameraRig {
       this.orbitTilt = 0;
       this.targetTilt = 0;
       this.mode = 'orbit';
+      this.viewMode = 'orbit';
     }
+  }
+
+  public setViewMode(nextView: ViewMode): void {
+    if (nextView === 'free') {
+      this.setMode('free');
+      return;
+    }
+    if (this.mode !== 'orbit') {
+      this.setMode('orbit');
+    }
+    this.viewMode = nextView;
+    if (nextView === 'horizon') {
+      this.targetTilt = HORIZON_LOCK_TILT_RAD;
+    } else {
+      this.targetTilt = 0;
+    }
+  }
+
+  public cycleViewMode(): ViewMode {
+    const order: ViewMode[] = ['orbit', 'horizon', 'free'];
+    const idx = order.indexOf(this.viewMode);
+    const next = order[(idx + 1) % order.length];
+    this.setViewMode(next);
+    return this.viewMode;
   }
 
   public toggleMode(): CameraControlMode {
@@ -238,10 +326,13 @@ export class CameraRig {
   /** Altitude-adaptive mouse wheel / pinch zoom. */
   public zoomWheel(deltaY: number): void {
     this.cancelFlyTo();
+    const gearMult = FLIGHT_GEAR_MULTIPLIERS[this.flightGear];
     if (this.mode === 'free') {
       const dist = Math.max(20, distanceVec3(this.freePos, this.focusPos) - this.focusRadiusKm);
-      const step = -deltaY * computeAdaptiveFlightSpeed(dist, false) * 0.0012 * this.sensitivity;
-      this.freePos = addVec3(this.freePos, scaleVec3(this.currentForward, step));
+      const step =
+        -deltaY * computeAdaptiveFlightSpeed(dist, false) * gearMult * 0.0012 * this.sensitivity;
+      const candidate = addVec3(this.freePos, scaleVec3(this.currentForward, step));
+      this.freePos = this.enforceBoundaryPosition(candidate);
       return;
     }
 
@@ -263,19 +354,23 @@ export class CameraRig {
     durationSec = 1.6,
   ): void {
     this.mode = 'orbit';
+    if (this.viewMode === 'free') this.viewMode = 'orbit';
     this.focusId = targetId;
-    this.focusRadiusKm = Math.max(0.5, radiusKm);
+    this.focusRadiusKm = Math.max(0.05, radiusKm);
     this.focusPos = { ...targetWorldPos };
 
     const safeAlt = Math.max(this.getMinAltitudeKm(), altitudeKm);
-    const targetDist = clamp(this.focusRadiusKm + safeAlt, this.getMinDistanceKm(), this.maxDistanceKm);
+    const targetDist = clamp(
+      this.focusRadiusKm + safeAlt,
+      this.getMinDistanceKm(),
+      this.maxDistanceKm,
+    );
 
     const startOffset = subVec3(this.currentPos, targetWorldPos);
     const startDist = Math.hypot(startOffset.x, startOffset.y, startOffset.z);
     const targetOffsetDir = normalizeVec3(startOffset, { x: 0.55, y: 0.35, z: 0.75 });
     const endPos = addVec3(targetWorldPos, scaleVec3(targetOffsetDir, targetDist));
 
-    // Lift midpoint gracefully along normal so cross-system hops curve cleanly
     const mid = lerpVec3(this.currentPos, endPos, 0.5);
     const chord = Math.max(startDist, distanceVec3(this.currentPos, endPos));
     const lift = Math.min(chord * 0.25, Math.max(radiusKm * 2.5, targetDist * 0.6));
@@ -302,8 +397,9 @@ export class CameraRig {
   ): void {
     this.cancelFlyTo();
     this.mode = 'orbit';
+    this.viewMode = 'orbit';
     this.focusId = targetId;
-    this.focusRadiusKm = Math.max(0.5, radiusKm);
+    this.focusRadiusKm = Math.max(0.05, radiusKm);
     this.focusPos = { ...targetWorldPos };
     const dist = clamp(
       this.focusRadiusKm + Math.max(this.getMinAltitudeKm(), altitudeKm),
@@ -343,7 +439,7 @@ export class CameraRig {
   ): CameraPose {
     const dt = clamp(dtSec, 0, 0.1);
     this.focusPos = { ...focusWorldPos };
-    this.focusRadiusKm = Math.max(0.5, focusRadiusKm);
+    this.focusRadiusKm = Math.max(0.05, focusRadiusKm);
 
     const hasFlightInput =
       flightInput !== undefined &&
@@ -366,6 +462,22 @@ export class CameraRig {
       this.stepOrbit(dt, focusWorldPos);
     }
 
+    // Clamp & update elastic observable-universe boundary flag
+    this.currentPos = this.enforceBoundaryPosition(this.currentPos);
+    if (this.mode === 'free') {
+      this.freePos = { ...this.currentPos };
+    }
+    const distFromCenter = distanceVec3(this.currentPos, this.boundaryCenter);
+    this.nearBoundary = distFromCenter >= this.boundaryRadiusKm * BOUNDARY_ALERT_RATIO;
+
+    return this.buildPose(focusWorldPos);
+  }
+
+  public getPose(): CameraPose {
+    return this.buildPose(this.focusPos);
+  }
+
+  private buildPose(focusWorldPos: Vec3D): CameraPose {
     const dist = distanceVec3(this.currentPos, focusWorldPos);
     return {
       position: { ...this.currentPos },
@@ -373,6 +485,8 @@ export class CameraRig {
       up: { ...this.currentUp },
       right: { ...this.currentRight },
       mode: this.mode,
+      viewMode: this.viewMode,
+      flightGear: this.flightGear,
       focusId: this.focusId,
       distanceKm: dist,
       altitudeKm: Math.max(0, dist - this.focusRadiusKm),
@@ -380,35 +494,34 @@ export class CameraRig {
       pitchRad: this.mode === 'free' ? this.freePitch : this.orbitPitch,
       tiltDeg: (this.orbitTilt * 180) / Math.PI,
       isFlyingTo: this.flyToState !== null,
-    };
-  }
-
-  public getPose(): CameraPose {
-    const dist = distanceVec3(this.currentPos, this.focusPos);
-    return {
-      position: { ...this.currentPos },
-      forward: { ...this.currentForward },
-      up: { ...this.currentUp },
-      right: { ...this.currentRight },
-      mode: this.mode,
-      focusId: this.focusId,
-      distanceKm: dist,
-      altitudeKm: Math.max(0, dist - this.focusRadiusKm),
-      yawRad: this.mode === 'free' ? this.freeYaw : this.orbitYaw,
-      pitchRad: this.mode === 'free' ? this.freePitch : this.orbitPitch,
-      tiltDeg: (this.orbitTilt * 180) / Math.PI,
-      isFlyingTo: this.flyToState !== null,
+      nearBoundary: this.nearBoundary,
     };
   }
 
   private getMinAltitudeKm(): number {
-    // Allow atmospheric dive down to ~18 km above Earth while keeping safe margin elsewhere
+    // Allow atmospheric / surface dive on every planet, dwarf, moon, exoplanet, and asteroid
     if (this.focusId === 'earth') return 18;
+    if (this.focusRadiusKm < 50) return Math.max(0.8, this.focusRadiusKm * 0.25);
     return Math.max(8, this.focusRadiusKm * 0.045);
   }
 
   private getMinDistanceKm(): number {
     return this.focusRadiusKm + this.getMinAltitudeKm();
+  }
+
+  private enforceBoundaryPosition(pos: Vec3D): Vec3D {
+    const safePos = {
+      x: Number.isFinite(pos.x) ? pos.x : this.boundaryCenter.x,
+      y: Number.isFinite(pos.y) ? pos.y : this.boundaryCenter.y,
+      z: Number.isFinite(pos.z) ? pos.z : this.boundaryCenter.z,
+    };
+    const offset = subVec3(safePos, this.boundaryCenter);
+    const dist = Math.hypot(offset.x, offset.y, offset.z);
+    const maxR = this.boundaryRadiusKm * BOUNDARY_HARD_RATIO;
+    if (dist > maxR && Number.isFinite(dist)) {
+      return addVec3(this.boundaryCenter, scaleVec3(offset, maxR / dist));
+    }
+    return safePos;
   }
 
   private stepFlyTo(dt: number, focusWorldPos: Vec3D): void {
@@ -449,12 +562,12 @@ export class CameraRig {
     this.orbitPitch += (this.targetPitch - this.orbitPitch) * smooth;
     this.orbitDistanceKm += (this.targetDistanceKm - this.orbitDistanceKm) * zoomSmooth;
 
-    // Gentle Google-Earth horizon tilt as camera drops near atmosphere
     const altRatio = (this.orbitDistanceKm - this.focusRadiusKm) / this.focusRadiusKm;
     const autoTiltRad = this.autoTilt
       ? (1 - smoothstep(0.08, 1.85, altRatio)) * (40 * Math.PI) / 180
       : 0;
-    const desiredTilt = clamp(Math.max(this.targetTilt, autoTiltRad), 0, MAX_TILT_RAD);
+    const horizonBase = this.viewMode === 'horizon' ? HORIZON_LOCK_TILT_RAD : 0;
+    const desiredTilt = clamp(Math.max(this.targetTilt, autoTiltRad, horizonBase), 0, MAX_TILT_RAD);
     this.orbitTilt += (desiredTilt - this.orbitTilt) * smooth;
 
     this.syncOrbitPose(focusWorldPos);
@@ -475,7 +588,6 @@ export class CameraRig {
     const baseUp = normalizeVec3(crossVec3(right, toCenter), worldUp);
 
     if (this.orbitTilt > 1e-4) {
-      // Rotate forward gently toward horizon (up vector relative to radial normal)
       const cosT = Math.cos(this.orbitTilt);
       const sinT = Math.sin(this.orbitTilt);
       this.currentForward = normalizeVec3(
@@ -498,7 +610,8 @@ export class CameraRig {
     this.currentUp = basis.up;
 
     const alt = Math.max(10, distanceVec3(this.freePos, focusWorldPos) - this.focusRadiusKm);
-    const speed = computeAdaptiveFlightSpeed(alt, input?.boost ?? false);
+    const gearMult = FLIGHT_GEAR_MULTIPLIERS[this.flightGear];
+    const speed = computeAdaptiveFlightSpeed(alt, input?.boost ?? false) * gearMult;
 
     const desiredDir = input
       ? addVec3(
@@ -508,11 +621,28 @@ export class CameraRig {
       : { x: 0, y: 0, z: 0 };
 
     const dirLen = Math.hypot(desiredDir.x, desiredDir.y, desiredDir.z);
-    const targetVel = dirLen > 1e-4 ? scaleVec3(desiredDir, speed / Math.max(1, dirLen)) : { x: 0, y: 0, z: 0 };
+    const targetVel =
+      dirLen > 1e-4 ? scaleVec3(desiredDir, speed / Math.max(1, dirLen)) : { x: 0, y: 0, z: 0 };
 
     const damping = 1 - Math.exp(-7.5 * dt);
     this.freeVel = lerpVec3(this.freeVel, targetVel, damping);
-    this.freePos = addVec3(this.freePos, scaleVec3(this.freeVel, dt));
+
+    // Smooth elastic outward velocity damping near the observable-universe boundary
+    const toRim = subVec3(this.freePos, this.boundaryCenter);
+    const distFromCenter = Math.hypot(toRim.x, toRim.y, toRim.z);
+    const softStart = this.boundaryRadiusKm * BOUNDARY_SOFT_RATIO;
+    const hardRim = this.boundaryRadiusKm * BOUNDARY_HARD_RATIO;
+    if (distFromCenter > softStart && distFromCenter > 1e-6) {
+      const outwardDir = scaleVec3(toRim, 1 / distFromCenter);
+      const vOut = dotVec3(this.freeVel, outwardDir);
+      if (vOut > 0) {
+        const rimFactor = 1 - smoothstep(softStart, hardRim, distFromCenter);
+        const removeOut = scaleVec3(outwardDir, vOut * (1 - rimFactor));
+        this.freeVel = subVec3(this.freeVel, removeOut);
+      }
+    }
+
+    this.freePos = this.enforceBoundaryPosition(addVec3(this.freePos, scaleVec3(this.freeVel, dt)));
     this.currentPos = { ...this.freePos };
   }
 }

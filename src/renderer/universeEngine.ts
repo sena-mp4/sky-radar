@@ -48,7 +48,7 @@ export interface PickResult {
 const VOID_CLEAR_COLOR = 0x030508;
 const CAMERA_FOV_DEG = 52;
 const CAMERA_NEAR = 0.25;
-const CAMERA_FAR = 1e13;
+const CAMERA_FAR = 5e13;
 
 export class UniverseEngine {
   public readonly renderer: THREE.WebGLRenderer;

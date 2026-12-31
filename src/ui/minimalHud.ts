@@ -1,12 +1,20 @@
 /**
- * Minimal dark translucent HUD occupying <10% of the viewport.
+ * Minimal dark translucent HUD with zero overlaps across 360px..4K.
  * Built strictly with DOM createElement + textContent (zero innerHTML, zero inline style).
  */
 
-import type { CameraControlMode } from '../core/cameraRig';
+import type { CameraControlMode, FlightSpeedGear, ViewMode } from '../core/cameraRig';
+import type { CelestialKind } from '../core/celestialRegistry';
 import type { VisualPreset } from '../core/preferences';
 import type { ScalePlane } from '../core/universeScale';
 import { formatDistance } from '../core/universeScale';
+
+export interface AtlasEntry {
+  id: string;
+  name: string;
+  kind: CelestialKind;
+  subtitle?: string;
+}
 
 export interface HudSnapshot {
   scalePlane: ScalePlane;
@@ -15,6 +23,9 @@ export interface HudSnapshot {
   altitudeKm: number;
   velocityKms?: number | null;
   cameraMode: CameraControlMode;
+  viewMode: ViewMode;
+  flightGear: FlightSpeedGear;
+  nearBoundary: boolean;
   simDate: Date;
   timeScaleLabel: string;
   paused: boolean;
@@ -32,7 +43,8 @@ export interface HudCallbacks {
   onTogglePause: () => void;
   onStepSpeed: (direction: -1 | 1) => void;
   onJumpLive: () => void;
-  onToggleCameraMode: () => void;
+  onCycleViewMode: () => void;
+  onCycleFlightGear: () => void;
   onToggleSatellites: () => void;
   onResetCamera: () => void;
   onToggleHud: () => void;
@@ -40,20 +52,38 @@ export interface HudCallbacks {
   onAsciiIntensityChange: (value: number) => void;
 }
 
+type AtlasTabId = 'planets' | 'moons-dwarfs' | 'exoplanets-stars' | 'deep-space';
+
+const ATLAS_TABS: ReadonlyArray<{ id: AtlasTabId; label: string }> = [
+  { id: 'planets', label: 'Planets' },
+  { id: 'moons-dwarfs', label: 'Moons & Dwarfs' },
+  { id: 'exoplanets-stars', label: 'Exoplanets & Stars' },
+  { id: 'deep-space', label: 'Deep Space & NEOs' },
+];
+
 const QUICK_TARGETS: ReadonlyArray<{ id: string; label: string }> = [
-  { id: 'sgr-a', label: 'Sgr A*' },
-  { id: 'orion-nebula', label: 'Orion' },
-  { id: 'sun', label: 'Sun' },
   { id: 'earth', label: 'Earth' },
   { id: 'mars', label: 'Mars' },
-  { id: 'jupiter', label: 'Jupiter' },
   { id: 'saturn', label: 'Saturn' },
+  { id: 'sgr-a', label: 'Sgr A*' },
 ];
 
 const PRESET_LABELS: Record<VisualPreset, string> = {
   'dark-ascii-rpg': 'ASCII RPG',
   'tactical-radar': 'Tactical',
   'subtle-glyphs': 'Subtle',
+};
+
+const VIEW_LABELS: Record<ViewMode, string> = {
+  orbit: 'Orbit',
+  horizon: 'Horizon',
+  free: 'Free',
+};
+
+const GEAR_LABELS: Record<FlightSpeedGear, string> = {
+  precision: '0.25×',
+  cruise: '1×',
+  warp: '4×',
 };
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -72,18 +102,34 @@ function formatUtcShort(d: Date): string {
   return `${iso.slice(0, 10)} ${iso.slice(11, 19)} UTC`;
 }
 
+function tabForKind(kind: CelestialKind): AtlasTabId {
+  if (kind === 'planet') return 'planets';
+  if (kind === 'moon' || kind === 'dwarf') return 'moons-dwarfs';
+  if (kind === 'exoplanet' || kind === 'star') return 'exoplanets-stars';
+  return 'deep-space';
+}
+
 export class MinimalHud {
   private readonly root: HTMLElement;
   private readonly shell: HTMLElement;
+  private readonly callbacks: HudCallbacks;
   private readonly planeBadge: HTMLElement;
   private readonly targetLabel: HTMLElement;
   private readonly altLabel: HTMLElement;
   private readonly modeBadge: HTMLElement;
+  private readonly rimBadge: HTMLElement;
   private readonly clockLabel: HTMLElement;
   private readonly speedLabel: HTMLElement;
   private readonly pauseBtn: HTMLButtonElement;
   private readonly targetButtons = new Map<string, HTMLButtonElement>();
-  private readonly modeBtn: HTMLButtonElement;
+  private readonly atlasBtn: HTMLButtonElement;
+  private readonly atlasPanel: HTMLElement;
+  private readonly atlasList: HTMLElement;
+  private readonly atlasTabButtons = new Map<AtlasTabId, HTMLButtonElement>();
+  private readonly helpBtn: HTMLButtonElement;
+  private readonly helpPopover: HTMLElement;
+  private readonly viewBtn: HTMLButtonElement;
+  private readonly gearBtn: HTMLButtonElement;
   private readonly satsBtn: HTMLButtonElement;
   private readonly presetBtn: HTMLButtonElement;
   private readonly asciiSlider: HTMLInputElement;
@@ -92,20 +138,61 @@ export class MinimalHud {
   private readonly hiddenHint: HTMLButtonElement;
 
   private hidden = false;
+  private atlasOpen = false;
+  private helpOpen = false;
+  private activeTab: AtlasTabId = 'planets';
+  private atlasEntries: AtlasEntry[] = [];
+  private currentFocusId = 'earth';
 
   constructor(root: HTMLElement, callbacks: HudCallbacks) {
     this.root = root;
+    this.callbacks = callbacks;
     this.root.textContent = '';
 
     this.shell = el('div', 'hud-shell');
 
-    // Top-left telemetry pill
-    const topLeft = el('div', 'hud-pill hud-top-left');
+    // Top-left non-overlapping vertical stack (status pill + telemetry/help sub-bar)
+    const topLeftStack = el('div', 'hud-top-left-stack');
+
+    const topLeft = el('div', 'hud-pill');
     this.planeBadge = el('span', 'hud-plane', 'PLANET');
     this.targetLabel = el('span', 'hud-target', 'Earth');
     this.altLabel = el('span', 'hud-metric', '—');
     this.modeBadge = el('span', 'hud-tag', 'ORBIT');
-    topLeft.append(this.planeBadge, this.targetLabel, this.altLabel, this.modeBadge);
+    this.rimBadge = el('span', 'hud-rim-badge', 'GALACTIC RIM');
+    this.rimBadge.hidden = true;
+    topLeft.append(this.planeBadge, this.targetLabel, this.altLabel, this.modeBadge, this.rimBadge);
+
+    const subBar = el('div', 'hud-subbar');
+    this.statusChip = el('span', 'hud-status', 'SAT 0 · NEO 0');
+    this.helpBtn = el('button', 'hud-help-toggle', '?');
+    this.helpBtn.title = 'Controls help';
+    this.helpBtn.ariaLabel = 'Controls help';
+    this.helpBtn.addEventListener('click', () => {
+      this.helpOpen = !this.helpOpen;
+      this.helpPopover.hidden = !this.helpOpen;
+      this.helpBtn.classList.toggle('active', this.helpOpen);
+    });
+    subBar.append(this.statusChip, this.helpBtn);
+
+    this.helpPopover = el('div', 'hud-help-popover');
+    this.helpPopover.hidden = true;
+    const helpLines = [
+      'Drag — Orbit / free look',
+      'Shift / Right-drag — Horizon tilt',
+      'Wheel — Zoom across scales',
+      'WASD + Q/E — Free flight (Shift boost)',
+      '1 / 2 / 3 — Speed gear (0.25× / 1× / 4×)',
+      'L — Orbit / Horizon / Free mode',
+      'Space — Pause · [ / ] — Time rate',
+      'Click sat — Orbit ring · Dbl-click — Fly',
+      'R — Reset to Earth · H — Toggle HUD',
+    ];
+    for (const line of helpLines) {
+      this.helpPopover.append(el('div', 'hud-help-line', line));
+    }
+
+    topLeftStack.append(topLeft, subBar, this.helpPopover);
 
     // Top-right Cosmic Clock pill
     const topRight = el('div', 'hud-pill hud-top-right');
@@ -129,8 +216,41 @@ export class MinimalHud {
 
     topRight.append(this.clockLabel, slowerBtn, this.pauseBtn, fasterBtn, this.speedLabel, liveBtn);
 
-    // Bottom-center quick-jump & controls dock
+    // Collapsible floating Atlas drawer above bottom dock
+    this.atlasPanel = el('div', 'hud-atlas-panel');
+    this.atlasPanel.hidden = true;
+
+    const atlasHeader = el('div', 'hud-atlas-header');
+    for (const tab of ATLAS_TABS) {
+      const btn = el('button', 'hud-btn hud-atlas-tab', tab.label);
+      btn.classList.toggle('active', tab.id === this.activeTab);
+      btn.addEventListener('click', () => {
+        this.activeTab = tab.id;
+        for (const [id, b] of this.atlasTabButtons) {
+          b.classList.toggle('active', id === this.activeTab);
+        }
+        this.renderAtlasList();
+      });
+      this.atlasTabButtons.set(tab.id, btn);
+      atlasHeader.append(btn);
+    }
+
+    this.atlasList = el('div', 'hud-atlas-list');
+    this.atlasPanel.append(atlasHeader, this.atlasList);
+
+    // Bottom-center quick-jump & controls dock (zero collision with top-left stack)
     const bottomDock = el('div', 'hud-pill hud-bottom-dock');
+
+    this.atlasBtn = el('button', 'hud-btn hud-btn-accent', 'Atlas');
+    this.atlasBtn.title = 'Browse all mapped worlds';
+    this.atlasBtn.addEventListener('click', () => {
+      this.atlasOpen = !this.atlasOpen;
+      this.atlasPanel.hidden = !this.atlasOpen;
+      this.atlasBtn.classList.toggle('active', this.atlasOpen);
+      if (this.atlasOpen) this.renderAtlasList();
+    });
+    bottomDock.append(this.atlasBtn);
+
     for (const target of QUICK_TARGETS) {
       const btn = el('button', 'hud-btn', target.label);
       btn.addEventListener('click', () => callbacks.onSelectTarget(target.id));
@@ -141,9 +261,13 @@ export class MinimalHud {
     const sep = el('span', 'hud-sep');
     bottomDock.append(sep);
 
-    this.modeBtn = el('button', 'hud-btn', 'Orbit (L)');
-    this.modeBtn.title = 'Toggle Orbit / Free Flight (L)';
-    this.modeBtn.addEventListener('click', () => callbacks.onToggleCameraMode());
+    this.viewBtn = el('button', 'hud-btn', 'Orbit');
+    this.viewBtn.title = 'Cycle View Mode: Orbit / Horizon / Free (L)';
+    this.viewBtn.addEventListener('click', () => callbacks.onCycleViewMode());
+
+    this.gearBtn = el('button', 'hud-btn', '1×');
+    this.gearBtn.title = 'Flight Speed Gear (1 / 2 / 3)';
+    this.gearBtn.addEventListener('click', () => callbacks.onCycleFlightGear());
 
     this.satsBtn = el('button', 'hud-btn active', 'Sats');
     this.satsBtn.title = 'Toggle live orbital traffic';
@@ -181,37 +305,48 @@ export class MinimalHud {
     hideBtn.title = 'Hide HUD (H)';
     hideBtn.addEventListener('click', () => callbacks.onToggleHud());
 
-    bottomDock.append(this.modeBtn, this.satsBtn, sep2, this.presetBtn, asciiWrap, resetBtn, hideBtn);
-
-    // Subtle bottom-left micro-status & control hint
-    const bottomLeft = el('div', 'hud-micro-hint');
-    this.statusChip = el('span', 'hud-status', 'SAT 0 · NEO 0');
-    const hint = el(
-      'span',
-      'hud-hint-text',
-      'Drag orbit · Shift/Right-drag tilt · Wheel zoom · Click sat · Dbl-click fly · WASD+QE',
+    bottomDock.append(
+      this.viewBtn,
+      this.gearBtn,
+      this.satsBtn,
+      sep2,
+      this.presetBtn,
+      asciiWrap,
+      resetBtn,
+      hideBtn,
     );
-    bottomLeft.append(this.statusChip, hint);
 
-    // Restore pill shown when HUD is hidden
     this.hiddenHint = el('button', 'hud-restore-btn', 'HUD (H)');
     this.hiddenHint.hidden = true;
     this.hiddenHint.addEventListener('click', () => callbacks.onToggleHud());
 
-    this.shell.append(topLeft, topRight, bottomDock, bottomLeft);
+    this.shell.append(topLeftStack, topRight, this.atlasPanel, bottomDock);
     this.root.append(this.shell, this.hiddenHint);
   }
 
+  public setAtlasEntries(entries: AtlasEntry[]): void {
+    this.atlasEntries = entries;
+    if (this.atlasOpen) this.renderAtlasList();
+  }
+
   public update(snapshot: HudSnapshot): void {
+    this.currentFocusId = snapshot.focusId;
     this.planeBadge.textContent = snapshot.scalePlane.toUpperCase();
     this.targetLabel.textContent = snapshot.focusName;
-    if (snapshot.velocityKms !== undefined && snapshot.velocityKms !== null && Number.isFinite(snapshot.velocityKms)) {
+    if (
+      snapshot.velocityKms !== undefined &&
+      snapshot.velocityKms !== null &&
+      Number.isFinite(snapshot.velocityKms)
+    ) {
       this.altLabel.textContent = `${formatDistance(snapshot.altitudeKm)} · ${snapshot.velocityKms.toFixed(2)} km/s`;
     } else {
       this.altLabel.textContent = formatDistance(snapshot.altitudeKm);
     }
-    this.modeBadge.textContent = snapshot.cameraMode === 'free' ? 'FREE' : 'ORBIT';
-    this.modeBtn.textContent = snapshot.cameraMode === 'free' ? 'Free (L)' : 'Orbit (L)';
+    this.modeBadge.textContent = VIEW_LABELS[snapshot.viewMode].toUpperCase();
+    this.rimBadge.hidden = !snapshot.nearBoundary;
+
+    this.viewBtn.textContent = VIEW_LABELS[snapshot.viewMode];
+    this.gearBtn.textContent = GEAR_LABELS[snapshot.flightGear];
     this.satsBtn.classList.toggle('active', snapshot.showSatellites);
 
     this.clockLabel.textContent = formatUtcShort(snapshot.simDate);
@@ -222,7 +357,8 @@ export class MinimalHud {
       btn.classList.toggle('active', id === snapshot.focusId);
     }
 
-    const satTag = snapshot.satCount > 0 ? `${snapshot.satCount} ${snapshot.satSource}` : snapshot.issStatus;
+    const satTag =
+      snapshot.satCount > 0 ? `${snapshot.satCount} ${snapshot.satSource}` : snapshot.issStatus;
     this.statusChip.textContent = `SAT ${satTag} · NEO ${snapshot.neoCount}`;
     this.presetBtn.textContent = PRESET_LABELS[snapshot.visualPreset];
     const pct = Math.round(snapshot.asciiIntensity * 100);
@@ -247,8 +383,36 @@ export class MinimalHud {
     const fallback = el('div', 'hud-fallback');
     fallback.append(
       el('h1', undefined, 'Sky Radar'),
-      el('p', undefined, 'WebGL is unavailable in this browser context. Please enable hardware acceleration to view the 3D observatory.'),
+      el(
+        'p',
+        undefined,
+        'WebGL is unavailable in this browser context. Please enable hardware acceleration to view the 3D observatory.',
+      ),
     );
     this.root.append(fallback);
+  }
+
+  private renderAtlasList(): void {
+    this.atlasList.textContent = '';
+    const filtered = this.atlasEntries.filter((item) => tabForKind(item.kind) === this.activeTab);
+    if (filtered.length === 0) {
+      this.atlasList.append(el('span', 'hud-atlas-empty', 'No objects in this sector yet.'));
+      return;
+    }
+
+    for (const entry of filtered) {
+      const btn = el('button', 'hud-atlas-item');
+      btn.classList.toggle('active', entry.id === this.currentFocusId);
+      const name = el('span', 'hud-atlas-name', entry.name);
+      const kind = el('span', 'hud-atlas-kind', entry.subtitle ?? entry.kind.toUpperCase());
+      btn.append(name, kind);
+      btn.addEventListener('click', () => {
+        this.callbacks.onSelectTarget(entry.id);
+        this.atlasOpen = false;
+        this.atlasPanel.hidden = true;
+        this.atlasBtn.classList.remove('active');
+      });
+      this.atlasList.append(btn);
+    }
   }
 }

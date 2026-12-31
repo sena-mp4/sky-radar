@@ -26,8 +26,8 @@ describe('universeScale', () => {
 
   it('compresses and inverts galactic light-year distances accurately', () => {
     const worldKm = galacticLyToWorldKm(GALAXY_SUN_DISTANCE_LY);
-    expect(worldKm).toBeGreaterThan(GALAXY_BASE_KM * 4);
-    expect(worldKm).toBeLessThan(1e12);
+    expect(worldKm).toBeGreaterThan(GALAXY_BASE_KM * 2.5);
+    expect(worldKm).toBeLessThan(5e12);
     const backLy = worldKmToGalacticLy(worldKm);
     expect(backLy).toBeCloseTo(GALAXY_SUN_DISTANCE_LY, 1);
   });
@@ -45,7 +45,7 @@ describe('universeScale', () => {
     expect(solar.dominant).toBe('solar');
     expect(solar.solar).toBeGreaterThan(0.9);
 
-    const galaxy = computeScaleWeights(1e11, 1.2e11);
+    const galaxy = computeScaleWeights(1e12, GALAXY_BASE_KM * 1.1);
     expect(galaxy.dominant).toBe('galaxy');
     expect(galaxy.galaxy).toBeGreaterThan(0.9);
   });

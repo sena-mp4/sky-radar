@@ -1,16 +1,20 @@
 /**
- * Sky Radar — Slice 3 entry point.
- * Wires pure-core universe kinematics, Floating-Origin WebGL engine with selective
- * HDR Bloom, unified nocturnal zero-box ASCII solar layer, EOxCloudless + Terrarium
- * 3D-relief Earth atmospheric dive, live satellite.js / CelesTrak orbital traffic,
- * differentially rotating galaxy + volumetric nebulae, and mobile-polished HUD.
+ * Sky Radar — Universal 100% ASCII Engine entry point.
+ * Wires pure-core universe kinematics with elastic galactic rim boundary, Floating-Origin
+ * WebGL engine with selective HDR Bloom, unified ASCII solar/dwarf/moon/exoplanet/star/Sculta GLB
+ * layer, EOxCloudless + Terrarium 3D-relief Earth atmospheric dive, live satellite.js traffic,
+ * 4-arm Milky Way + volumetric ASCII nebulae, and zero-overlap HUD + Atlas drawer.
  */
 
 import './style.css';
 import { CameraRig, type FlightInput } from './core/cameraRig';
-import { CelestialRegistry, CosmicClock } from './core/celestialRegistry';
+import {
+  CelestialRegistry,
+  CosmicClock,
+  GALACTIC_CENTER_WORLD_POS,
+} from './core/celestialRegistry';
 import { loadPreferences, savePreferences, type VisualPreset } from './core/preferences';
-import { computeScaleWeights } from './core/universeScale';
+import { OBSERVABLE_UNIVERSE_RADIUS_KM, computeScaleWeights } from './core/universeScale';
 import {
   EarthDetailLayer,
   GalaxyLayer,
@@ -20,7 +24,7 @@ import {
 import { UniverseEngine } from './renderer/universeEngine';
 import { fetchSatelliteCatalog } from './services/satelliteFeed';
 import { fetchAsteroidsFeed, IssPoller, type IssFeedState } from './services/spaceFeeds';
-import { MinimalHud } from './ui/minimalHud';
+import { MinimalHud, type AtlasEntry } from './ui/minimalHud';
 
 const PRESET_ORDER: readonly VisualPreset[] = ['dark-ascii-rpg', 'tactical-radar', 'subtle-glyphs'];
 
@@ -42,6 +46,8 @@ const cameraRig = new CameraRig({
   sensitivity: prefs.camera.sensitivity,
   invertY: prefs.camera.invertY,
   autoTilt: prefs.camera.autoTilt,
+  boundaryCenter: GALACTIC_CENTER_WORLD_POS,
+  boundaryRadiusKm: OBSERVABLE_UNIVERSE_RADIUS_KM,
 });
 cameraRig.snapToFocus(
   'earth',
@@ -58,11 +64,34 @@ let issState: IssFeedState = {
 };
 let neoCount = 0;
 
+let galaxyLayerRef: GalaxyLayer | null = null;
 let solarLayerRef: SolarLayer | null = null;
 let earthDetailLayerRef: EarthDetailLayer | null = null;
 let orbitalLayerRef: OrbitalTrafficLayer | null = null;
 
-function resolveTarget(id: string): { worldPos: { x: number; y: number; z: number }; radiusKm: number; name: string; defaultAltFactor: number; isSatellite: boolean } | null {
+function buildAtlasEntries(): AtlasEntry[] {
+  return registry.getAllBodies().map((st) => ({
+    id: st.def.id,
+    name: st.def.name,
+    kind: st.def.kind,
+    subtitle:
+      st.def.hostDistanceLy !== undefined
+        ? `${st.def.hostDistanceLy} ly · ${st.def.kind.toUpperCase()}`
+        : st.def.kind === 'asteroid' && st.meta?.hazardous
+          ? 'HAZARDOUS NEO'
+          : st.def.parentId
+            ? `${st.def.kind.toUpperCase()} · ${st.def.parentId.toUpperCase()}`
+            : st.def.kind.toUpperCase(),
+  }));
+}
+
+function resolveTarget(id: string): {
+  worldPos: { x: number; y: number; z: number };
+  radiusKm: number;
+  name: string;
+  defaultAltFactor: number;
+  isSatellite: boolean;
+} | null {
   const satPos = orbitalLayerRef?.getSatelliteWorldPos(id);
   const satState = orbitalLayerRef?.getSatelliteState(id);
   if (satPos && satState) {
@@ -95,7 +124,7 @@ function flyToBody(id: string): void {
   }
   const altKm =
     id === 'sgr-a'
-      ? 6.5e9
+      ? target.radiusKm * 18
       : target.name.includes('Nebula')
         ? target.radiusKm * 0.52
         : Math.max(target.radiusKm * target.defaultAltFactor, 18);
@@ -103,12 +132,14 @@ function flyToBody(id: string): void {
 }
 
 function applyVisualPreferences(): void {
+  galaxyLayerRef?.setVisualPreferences(prefs.visualPreset, prefs.asciiIntensity);
   solarLayerRef?.setVisualPreferences(prefs.visualPreset, prefs.asciiIntensity);
   earthDetailLayerRef?.setVisualPreferences(prefs.visualPreset, prefs.asciiIntensity);
   savePreferences(prefs);
 }
 
 function applyLayerPreferences(): void {
+  galaxyLayerRef?.setLayers(prefs.layers);
   solarLayerRef?.setLayers(prefs.layers);
   orbitalLayerRef?.setLayers(prefs.layers);
   savePreferences(prefs);
@@ -119,7 +150,8 @@ const hud = new MinimalHud(hudRoot, {
   onTogglePause: () => clock.togglePause(),
   onStepSpeed: (dir) => clock.stepPreset(dir),
   onJumpLive: () => clock.jumpToNow(),
-  onToggleCameraMode: () => cameraRig.toggleMode(),
+  onCycleViewMode: () => cameraRig.cycleViewMode(),
+  onCycleFlightGear: () => cameraRig.cycleFlightGear(),
   onToggleSatellites: () => {
     prefs.layers.satellites = !prefs.layers.satellites;
     applyLayerPreferences();
@@ -147,11 +179,27 @@ const engine = new UniverseEngine(canvas, maxDpr, {
   quality: prefs.quality,
   bloomStrength: prefs.bloomStrength,
 });
-const galaxyLayer = new GalaxyLayer(registry, prefs.quality, prefs.layers);
-const solarLayer = new SolarLayer(registry, prefs.visualPreset, prefs.asciiIntensity, prefs.layers);
-const earthDetailLayer = new EarthDetailLayer(registry, prefs.visualPreset, prefs.asciiIntensity, prefs.layers);
+const galaxyLayer = new GalaxyLayer(
+  registry,
+  prefs.quality,
+  prefs.layers,
+  prefs.asciiIntensity,
+);
+const solarLayer = new SolarLayer(
+  registry,
+  prefs.visualPreset,
+  prefs.asciiIntensity,
+  prefs.layers,
+);
+const earthDetailLayer = new EarthDetailLayer(
+  registry,
+  prefs.visualPreset,
+  prefs.asciiIntensity,
+  prefs.layers,
+);
 const orbitalLayer = new OrbitalTrafficLayer(registry, prefs.layers);
 
+galaxyLayerRef = galaxyLayer;
 solarLayerRef = solarLayer;
 earthDetailLayerRef = earthDetailLayer;
 orbitalLayerRef = orbitalLayer;
@@ -161,10 +209,13 @@ engine.addLayer(solarLayer);
 engine.addLayer(earthDetailLayer);
 engine.addLayer(orbitalLayer);
 
-// Load NASA NEOs catalog, live CelesTrak/fallback satellite catalog & start polite ISS poller
+hud.setAtlasEntries(buildAtlasEntries());
+
 void fetchAsteroidsFeed().then((feed) => {
   neoCount = feed.count;
   registry.setAsteroids(feed.items);
+  registry.update(clock.getDate(), issState.data);
+  hud.setAtlasEntries(buildAtlasEntries());
 });
 void fetchSatelliteCatalog().then((feed) => {
   if (feed.count > 0) {
@@ -174,7 +225,6 @@ void fetchSatelliteCatalog().then((feed) => {
     feed.records,
     feed.source === 'celestrak-live' ? 'live' : 'bundled',
   );
-  // Pre-highlight ISS orbital track softly so users immediately see live LEO geometry
   if (orbitalLayer.hasSatellite('iss')) {
     orbitalLayer.setSelectedSatellite('iss');
   }
@@ -184,7 +234,7 @@ const issPoller = new IssPoller((next) => {
 });
 issPoller.start();
 
-// Input state (orbit drag, right/Shift tilt, wheel zoom, click sat select, dbl-click fly, WASD free flight)
+// Input state (orbit drag, right/Shift tilt, wheel zoom, click sat select, dbl-click fly, WASD+QE)
 const pressedKeys = new Set<string>();
 let activePointerId: number | null = null;
 let downX = 0;
@@ -226,7 +276,6 @@ const endPointer = (e: PointerEvent): void => {
   if (canvas.hasPointerCapture(e.pointerId)) {
     canvas.releasePointerCapture(e.pointerId);
   }
-  // Single click selects a satellite to reveal its orbital ring and live telemetry
   if (moved < 5) {
     const hit = engine.pickAtClient(e.clientX, e.clientY, cameraRig.getPose().position);
     if (hit && orbitalLayer.hasSatellite(hit.id)) {
@@ -268,7 +317,13 @@ window.addEventListener('keydown', (e) => {
   } else if (key === ']') {
     clock.stepPreset(1);
   } else if (key === 'l') {
-    cameraRig.toggleMode();
+    cameraRig.cycleViewMode();
+  } else if (key === '1') {
+    cameraRig.setFlightGear('precision');
+  } else if (key === '2') {
+    cameraRig.setFlightGear('cruise');
+  } else if (key === '3') {
+    cameraRig.setFlightGear('warp');
   } else if (key === 'h') {
     hud.setHidden(!hud.isHidden());
   } else if (key === 'r') {
@@ -322,7 +377,9 @@ function tick(nowMs: number): void {
     lastHudUpdateMs = nowMs;
     const selectedSatId = orbitalLayer.getSelectedSatelliteId();
     const focusedSat = orbitalLayer.getSatelliteState(focusId);
-    const activeSat = focusedSat ?? (selectedSatId && focusId === 'earth' ? orbitalLayer.getSatelliteState(selectedSatId) : undefined);
+    const activeSat =
+      focusedSat ??
+      (selectedSatId && focusId === 'earth' ? orbitalLayer.getSatelliteState(selectedSatId) : undefined);
 
     hud.update({
       scalePlane: scaleWeights.dominant,
@@ -331,6 +388,9 @@ function tick(nowMs: number): void {
       altitudeKm: focusedSat ? focusedSat.altitudeKm : pose.altitudeKm,
       velocityKms: activeSat && focusedSat ? activeSat.velocityKms : null,
       cameraMode: pose.mode,
+      viewMode: pose.viewMode,
+      flightGear: pose.flightGear,
+      nearBoundary: pose.nearBoundary,
       simDate,
       timeScaleLabel: clock.getPreset().label,
       paused: clock.isPaused(),

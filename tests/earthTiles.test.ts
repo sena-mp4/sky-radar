@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  EARTH_ATMO_RADIUS_SCALE,
+  EARTH_BASE_RADIUS_SCALE,
+  EARTH_CLOUD_RADIUS_SCALE,
   EARTH_TILE_BUDGET_DESKTOP,
   EARTH_TILE_BUDGET_MOBILE,
   EARTH_TILE_MAX_ZOOM,
+  EARTH_TILE_RADIUS_SCALE,
   EarthTileLruCache,
   altitudeToTileZoom,
   computeAtmosphericDiveMix,
@@ -122,5 +126,12 @@ describe('earthTiles pure math', () => {
     // Safe low-altitude relief avoids Everest clipping at 18 km min altitude
     expect(near.elevationScale).toBeLessThan(2.5);
     expect(near.cellScale).toBeLessThanOrEqual(1.0);
+  });
+
+  it('enforces strictly ordered polar-safe non-z-fighting Earth radial shells', () => {
+    expect(EARTH_BASE_RADIUS_SCALE).toBe(1.0);
+    expect(EARTH_TILE_RADIUS_SCALE).toBeGreaterThan(EARTH_BASE_RADIUS_SCALE);
+    expect(EARTH_CLOUD_RADIUS_SCALE).toBeGreaterThan(EARTH_TILE_RADIUS_SCALE);
+    expect(EARTH_ATMO_RADIUS_SCALE).toBeGreaterThan(EARTH_CLOUD_RADIUS_SCALE);
   });
 });

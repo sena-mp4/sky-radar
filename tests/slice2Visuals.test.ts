@@ -13,11 +13,14 @@ import {
   ASCII_CELL_HEIGHT_PX,
   ASCII_CELL_WIDTH_PX,
   ASCII_CELLS_PER_ROW,
+  ASCII_DESKTOP_1X_CELL_HEIGHT_PX,
+  ASCII_DESKTOP_1X_CELL_WIDTH_PX,
   ASCII_MOBILE_CELL_HEIGHT_PX,
   ASCII_MOBILE_CELL_WIDTH_PX,
   ASCII_TRACK_CHARS,
   ASCII_TRACK_COUNT,
   computeScreenCellSizePx,
+  getResponsiveCellSizeCss,
   presetToShaderMode,
 } from '../src/renderer/ascii/glyphAtlas';
 import {
@@ -208,6 +211,38 @@ describe('Slice 2 & 3 celestial & unified nocturnal ASCII visual contracts', () 
       expect(src).toContain('#include <logdepthbuf_vertex>');
       expect(src).toContain('#include <logdepthbuf_pars_fragment>');
       expect(src).toContain('#include <logdepthbuf_fragment>');
+    }
+  });
+
+  it('enforces 100% Universal ASCII city lights, star sprites, desktop 1x sharpness, and exoplanet palettes', () => {
+    const d1x = getResponsiveCellSizeCss(1280, 1.0);
+    expect(d1x.widthCss).toBe(ASCII_DESKTOP_1X_CELL_WIDTH_PX);
+    expect(d1x.heightCss).toBe(ASCII_DESKTOP_1X_CELL_HEIGHT_PX);
+
+    const earthShader = fs.readFileSync(path.resolve('src/renderer/ascii/earthAsciiMaterial.ts'), 'utf8');
+    expect(earthShader).toContain('cityGlyph');
+    expect(earthShader).toContain('uAltitudeKm');
+    expect(earthShader).toContain('horizonGlow');
+
+    const surfaceShader = fs.readFileSync(path.resolve('src/renderer/ascii/asciiSurfaceMaterial.ts'), 'utf8');
+    expect(surfaceShader).toContain('cityGlyph');
+    expect(surfaceShader).toContain('uArchetype');
+    expect(surfaceShader).not.toContain('0.08 + 0.92 * sunWrap');
+
+    const galaxySrc = fs.readFileSync(path.resolve('src/renderer/layers/galaxyLayer.ts'), 'utf8');
+    expect(galaxySrc).toContain('uSpriteSheet');
+    expect(galaxySrc).toContain('uAsciiIntensity');
+    expect(galaxySrc).toContain('depthTest: true');
+
+    for (const id of ['proxima-b', 'trappist-1e', 'kepler-186f', '55-cancri-e', 'hd-189733-b', 'k2-18-b', '51-pegasi-b']) {
+      expect(CELESTIAL_PALETTES[id]).toBeDefined();
+    }
+
+    // Confirm Sculta sculpted GLB models exist and stay lightweight (<150 KB each)
+    for (const file of ['asteroid-monolith.glb', 'asteroid-cratered.glb', 'asteroid-shard.glb', 'surface-beacon.glb']) {
+      const stats = fs.statSync(path.resolve('public/models', file));
+      expect(stats.size).toBeGreaterThan(1024);
+      expect(stats.size).toBeLessThan(150 * 1024);
     }
   });
 });

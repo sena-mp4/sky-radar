@@ -19,6 +19,17 @@ export const EARTH_TILE_BUDGET_MOBILE = 28;
 export const EARTH_TILE_CACHE_CAPACITY_DESKTOP = 96;
 export const EARTH_TILE_CACHE_CAPACITY_MOBILE = 60;
 
+/**
+ * Polar-safe non-z-fighting radial shell separation around Earth:
+ *  - Base opaque sphere covers ±90° (including ±85.05°..±90° polar caps) & occludes stars/nebulae.
+ *  - High-res EOxCloudless + Terrarium patches sit cleanly proud at 1.0018.
+ *  - Soft animated cloud deck sits at 1.014, Fresnel atmosphere rim at 1.038.
+ */
+export const EARTH_BASE_RADIUS_SCALE = 1.0;
+export const EARTH_TILE_RADIUS_SCALE = 1.0018;
+export const EARTH_CLOUD_RADIUS_SCALE = 1.014;
+export const EARTH_ATMO_RADIUS_SCALE = 1.038;
+
 const MAX_MERCATOR_LAT_DEG = 85.0511287798066;
 const DEG2RAD = Math.PI / 180;
 const RAD2DEG = 180 / Math.PI;

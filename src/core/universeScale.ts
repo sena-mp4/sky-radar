@@ -5,19 +5,24 @@
  * World coordinate unit: kilometers (km) in Float64.
  * - Solar System origin: Sun at (0, 0, 0).
  * - Right-handed Y-up ecliptic-aligned frame.
- * - Galactic distances use logarithmic compression so the Milky Way
- *   sits smoothly inside a single continuous camera depth range.
+ * - Galactic distances sit strictly beyond the entire Solar System (>= 100× Pluto's
+ *   orbital radius) with smooth logarithmic compression out to the observable rim.
  */
 
 export const KM_PER_AU = 149_597_870.7;
 export const KM_PER_LIGHT_YEAR = 9.4607304725808e12;
 export const EARTH_RADIUS_KM = 6_371.0;
+export const PLUTO_ORBIT_KM = 39.48 * KM_PER_AU; // ~5.906e9 km
 
-/** Compressed world-km radius reference for the galactic outer layer. */
-export const GALAXY_BASE_KM = 5e9; // 5 billion km (just beyond Neptune)
-export const GALAXY_LOG_SCALE_KM = 6.5e10; // smooth stretch for 0..100k ly
+/**
+ * Galactic inner Gulf sits >= 100× Pluto's orbital radius (including aphelion ~6.996e9 km)
+ * so the Milky Way spiral, stars, exoplanets, and nebulae never intersect planetary orbits.
+ */
+export const GALAXY_BASE_KM = 7.5e11; // ~127× Pluto semi-major / ~107× aphelion
+export const GALAXY_LOG_SCALE_KM = 1.1e12; // smooth stretch for 0..120k ly
 export const GALAXY_SUN_DISTANCE_LY = 26_670;
 export const GALAXY_RADIUS_LY = 52_850;
+export const OBSERVABLE_UNIVERSE_RADIUS_LY = 120_000;
 
 export interface Vec3D {
   x: number;
@@ -120,27 +125,31 @@ export function worldToCameraRelative(worldPos: Vec3D, cameraWorldPos: Vec3D): V
 }
 
 /** Checks whether a camera-relative offset fits safely inside GPU Float32 precision bounds. */
-export function isWithinRenderSafeRange(offset: Vec3F, maxMagnitude = 1e13): boolean {
+export function isWithinRenderSafeRange(offset: Vec3F, maxMagnitude = 2.5e13): boolean {
   const m = Math.hypot(offset.x, offset.y, offset.z);
   return Number.isFinite(m) && m <= maxMagnitude;
 }
 
 /**
  * Logarithmically compresses galactic distances (light-years) into continuous
- * world-km coordinates beyond the outer Solar System.
+ * world-km coordinates strictly beyond the outer Solar System (>= GALAXY_BASE_KM).
  */
 export function galacticLyToWorldKm(ly: number): number {
   const safeLy = Math.max(0, Number.isFinite(ly) ? ly : 0);
   if (safeLy === 0) return 0;
-  return GALAXY_LOG_SCALE_KM * Math.log10(1 + safeLy / 1_500);
+  return GALAXY_BASE_KM + GALAXY_LOG_SCALE_KM * Math.log10(1 + safeLy / 1_500);
 }
 
 /** Inverse approximation of galacticLyToWorldKm for HUD telemetry readouts. */
 export function worldKmToGalacticLy(worldKm: number): number {
   const safeKm = Math.max(0, Number.isFinite(worldKm) ? worldKm : 0);
-  if (safeKm === 0) return 0;
-  return (Math.pow(10, safeKm / GALAXY_LOG_SCALE_KM) - 1) * 1_500;
+  if (safeKm <= GALAXY_BASE_KM) return 0;
+  return (Math.pow(10, (safeKm - GALAXY_BASE_KM) / GALAXY_LOG_SCALE_KM) - 1) * 1_500;
 }
+
+/** Maximum world-km radius of the navigable observable universe around Galactic Center. */
+export const OBSERVABLE_UNIVERSE_RADIUS_KM =
+  GALAXY_LOG_SCALE_KM * Math.log10(1 + OBSERVABLE_UNIVERSE_RADIUS_LY / 1_500) + GALAXY_BASE_KM * 0.4;
 
 /**
  * Computes smooth [0..1] blend weights across the 4 continuous scale planes:
@@ -156,17 +165,17 @@ export function computeScaleWeights(
   // Smooth atmosphere band (strong below 250 km, gone by 4,500 km)
   const atmosphere = 1 - smoothstep(180, 4_500, alt);
 
-  // Planet band (ramps in above 150 km, fades between 120k and 2.5M km)
+  // Planet band (ramps in above 150 km, fades between 140k and 2.5M km)
   const planetIn = smoothstep(150, 2_200, alt);
   const planetOut = 1 - smoothstep(140_000, 2_500_000, alt);
   const planet = planetIn * planetOut;
 
-  // Solar band (ramps in from 600k km alt or >1M km helio, fades into galaxy)
+  // Solar band (ramps in from 600k km alt or >1M km helio, holds cleanly past Pluto/Eris)
   const solarIn = Math.max(
     smoothstep(180_000, 2_800_000, alt),
     smoothstep(500_000, 5_000_000, helio),
   );
-  const galaxy = smoothstep(GALAXY_BASE_KM * 0.7, GALAXY_BASE_KM * 9, helio);
+  const galaxy = smoothstep(GALAXY_BASE_KM * 0.14, GALAXY_BASE_KM * 0.92, helio);
   const solar = clamp(solarIn * (1 - galaxy * 0.92), 0, 1);
 
   let dominant: ScalePlane = 'planet';
@@ -183,9 +192,9 @@ export function computeScaleWeights(
     dominant = 'galaxy';
   }
 
-  // Log10 altitude normalized over [1 km .. 3e11 km]
-  const refDist = Math.max(1, Math.max(alt, helio > GALAXY_BASE_KM ? helio : 0));
-  const normalizedLogAlt = clamp(Math.log10(refDist) / Math.log10(3e11), 0, 1);
+  // Log10 altitude normalized over [1 km .. 3.5e12 km]
+  const refDist = Math.max(1, Math.max(alt, helio > GALAXY_BASE_KM * 0.2 ? helio : 0));
+  const normalizedLogAlt = clamp(Math.log10(refDist) / Math.log10(3.5e12), 0, 1);
 
   return {
     atmosphere: clamp(atmosphere, 0, 1),
@@ -203,7 +212,6 @@ export function computeScaleWeights(
  */
 export function computeAdaptiveZoomSpeed(distanceKm: number, baseRate = 0.0012): number {
   const safeDist = Math.max(1, Number.isFinite(distanceKm) ? distanceKm : 1);
-  // Subtle logarithmic boost at extreme solar/galactic distances
   const boost = 1 + 0.14 * Math.max(0, Math.log10(safeDist) - 4);
   return baseRate * boost;
 }

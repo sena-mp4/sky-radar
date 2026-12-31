@@ -1,9 +1,13 @@
 /**
  * High-fidelity EOxCloudless + AWS Terrarium 3D-relief Earth tile shader.
- * Shares the exact same unified "Obsidian & Starlight" nocturnal ASCII palette,
- * zero-box #030508 obsidian cell background, and luminance ceiling (<= 0.92) as
- * `asciiSurfaceMaterial.ts`.
- * Explicitly includes all 4 Three.js logarithmic depth buffer chunks.
+ *  - 100% Universal ASCII: BOTH day terrain/oceans AND golden night city lights
+ *    route cleanly through the exact same screen-space monospace glyph grid.
+ *  - Zero-box #030508 obsidian cell background on unlit sides.
+ *  - Close-up atmospheric clarity (~18..600 km): altitude-aware glyph contrast,
+ *    full 16-char tonal spread, gentle dark-graded topographic under-shading, and
+ *    luminous sky-blue/silver curved horizon scattering rim.
+ *  - Clamps Terrarium elevation >= 0 m so patches never dip inside opaque base sphere.
+ *  - All 4 Three.js logarithmic depth buffer chunks explicitly included.
  */
 
 import * as THREE from 'three';
@@ -41,6 +45,7 @@ export interface EarthTileMaterialHandle {
     uDpr: { value: number };
     uCellSizeCss: { value: THREE.Vector2 };
     uCellScale: { value: number };
+    uAltitudeKm: { value: number };
     uPreset: { value: number };
     uElevationScale: { value: number };
     uTileSpanMeters: { value: number };
@@ -72,6 +77,7 @@ varying float vElevationMeters;
 
 float decodeTerrariumMeters(vec3 rgb) {
   float m = (rgb.r * 255.0 * 256.0 + rgb.g * 255.0 + rgb.b * 255.0 / 256.0) - 32768.0;
+  // Clamp strictly >= 0 so tile patches never sink below the opaque base Earth sphere
   return clamp(m, 0.0, 9000.0);
 }
 
@@ -84,11 +90,9 @@ void main() {
   vec3 perturbedLocalN = unitN;
 
   if (uHasElevation > 0.5) {
-    // Clamp slightly away from tile borders so neighboring seams stay watertight
     vec2 safeUv = clamp(uv, 0.008, 0.992);
     elevM = decodeTerrariumMeters(texture2D(uElevationMap, safeUv).rgb);
 
-    // Finite-difference slope normal in local tangent frame so sunlight sculpts ridges in 3D relief
     float texStep = 1.0 / 128.0;
     float hR = decodeTerrariumMeters(texture2D(uElevationMap, clamp(safeUv + vec2(texStep, 0.0), 0.004, 0.996)).rgb);
     float hL = decodeTerrariumMeters(texture2D(uElevationMap, clamp(safeUv - vec2(texStep, 0.0), 0.004, 0.996)).rgb);
@@ -96,8 +100,8 @@ void main() {
     float hD = decodeTerrariumMeters(texture2D(uElevationMap, clamp(safeUv - vec2(0.0, texStep), 0.004, 0.996)).rgb);
 
     float sampleSpanM = max(400.0, uTileSpanMeters * (2.0 * texStep));
-    float dHx = ((hR - hL) * uElevationScale * 0.65) / sampleSpanM;
-    float dHy = ((hU - hD) * uElevationScale * 0.65) / sampleSpanM;
+    float dHx = ((hR - hL) * uElevationScale * 0.72) / sampleSpanM;
+    float dHy = ((hU - hD) * uElevationScale * 0.72) / sampleSpanM;
 
     vec3 refAxis = abs(unitN.y) < 0.95 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
     vec3 tangent = normalize(cross(refAxis, unitN));
@@ -106,7 +110,6 @@ void main() {
   }
 
   vElevationMeters = elevM;
-  // Radial displacement in unit-sphere space (parent mesh is scaled by EARTH_RADIUS_KM)
   float radialBoost = (elevM * 0.001 / max(1.0, uEarthRadiusKm)) * uElevationScale;
   vec3 displacedPos = position + unitN * radialBoost;
 
@@ -144,6 +147,7 @@ uniform float uAsciiIntensity;
 uniform float uDpr;
 uniform vec2 uCellSizeCss;
 uniform float uCellScale;
+uniform float uAltitudeKm;
 uniform float uPreset;
 uniform float uOpacity;
 uniform float uMaxLuminance;
@@ -174,11 +178,14 @@ void main() {
   vec3 L = normalize(uSunDir);
 
   float ndotlRaw = dot(N, L);
-  float ndotl = smoothstep(-0.10, 0.88, ndotlRaw);
+  float ndotl = smoothstep(-0.08, 0.88, ndotlRaw);
   float dayLit = max(ndotlRaw, 0.0);
+  float ndv = clamp(dot(N, V), 0.0, 1.0);
   float terminatorBand = exp(-pow((ndotlRaw - 0.04) * 6.5, 2.0));
 
-  // Crisp high-density screen-space monospace micro-grid
+  // Smooth close-up atmospheric dive boost (~18..900 km) so terrain never flattens into dim dashes
+  float closeDive = 1.0 - smoothstep(140.0, 1400.0, uAltitudeKm);
+
   vec2 cellSizePx = max(vec2(3.0, 5.0), uCellSizeCss * uDpr * uCellScale);
   vec2 cellIdPx = floor(gl_FragCoord.xy / cellSizePx);
   vec2 cellLocal = fract(gl_FragCoord.xy / cellSizePx);
@@ -204,7 +211,6 @@ void main() {
   vec3 rawSmooth = uHasTileColor > 0.5 ? texture2D(uTileColorMap, vUv).rgb : fallbackSmooth;
   vec3 rawCell = uHasTileColor > 0.5 ? texture2D(uTileColorMap, tileUvCell).rgb : fallbackCell;
 
-  // Detect oceans via local specular mask + EOxCloudless blue chroma + zero-elevation boost
   float chromaBlue = smoothstep(0.03, 0.14, rawCell.b - max(rawCell.r * 1.12, rawCell.g * 0.94))
     * smoothstep(0.05, 0.20, rawCell.b);
   float oceanMask = chromaBlue;
@@ -215,76 +221,68 @@ void main() {
 
   float trackIndex = oceanMask > 0.45 ? 1.0 : 0.0;
 
-  // Gentle elevation boost so snow ridges and mountain crests catch moonlit silver highlights
-  float ridgeHighlight = smoothstep(900.0, 5200.0, vElevationMeters) * (1.0 - oceanMask) * 0.24;
-
-  float smoothLum = dot(rawSmooth, vec3(0.299, 0.587, 0.114)) + ridgeHighlight * 0.6;
-  float cellTexLum = dot(rawCell, vec3(0.299, 0.587, 0.114)) + ridgeHighlight;
+  // Stronger ridge highlight + subtle valley contrast so mountains read sharply at 173 km
+  float ridgeHighlight = smoothstep(600.0, 4800.0, vElevationMeters) * (1.0 - oceanMask) * (0.28 + 0.16 * closeDive);
+  float smoothLum = clamp(dot(rawSmooth, vec3(0.299, 0.587, 0.114)) + ridgeHighlight * 0.65, 0.0, 1.0);
+  float rawCellLum = dot(rawCell, vec3(0.299, 0.587, 0.114));
+  // Expand midtone contrast during low-altitude atmospheric flight across all 16 glyphs
+  float stretchedLum = clamp(mix(rawCellLum, smoothstep(0.08, 0.78, rawCellLum), closeDive * 0.55) + ridgeHighlight, 0.0, 1.0);
 
   vec3 gradedSmooth = gradeToCelestialPalette(
-    rawSmooth,
-    smoothLum,
-    oceanMask,
-    uShadowTint,
-    uMidTint,
-    uHighlightTint,
-    uOceanShadowTint,
-    uOceanMidTint,
-    uOceanHighlightTint
+    rawSmooth, smoothLum, oceanMask,
+    uShadowTint, uMidTint, uHighlightTint,
+    uOceanShadowTint, uOceanMidTint, uOceanHighlightTint
   );
   vec3 gradedCell = gradeToCelestialPalette(
-    rawCell,
-    cellTexLum,
-    oceanMask,
-    uShadowTint,
-    uMidTint,
-    uHighlightTint,
-    uOceanShadowTint,
-    uOceanMidTint,
-    uOceanHighlightTint
+    rawCell, stretchedLum, oceanMask,
+    uShadowTint, uMidTint, uHighlightTint,
+    uOceanShadowTint, uOceanMidTint, uOceanHighlightTint
   );
 
-  // Specular glint on oceans
   vec3 H = normalize(L + V);
-  float oceanSpec = pow(max(dot(N, H), 0.0), 38.0) * oceanMask * dayLit * 0.68;
+  float oceanSpec = pow(max(dot(N, H), 0.0), 34.0) * oceanMask * dayLit * (0.68 + 0.22 * closeDive);
 
-  float landPop = mix(1.20, 0.94, oceanMask);
-  float shadeLum = (0.14 + 0.86 * pow(max(cellTexLum, 0.0), 0.90)) * ndotl * landPop + oceanSpec;
+  float landPop = mix(1.24, 0.98, oceanMask);
+  float shadeLum = (0.14 + 0.86 * pow(max(stretchedLum, 0.0), 0.84)) * ndotl * landPop + oceanSpec;
 
   float lumForGlyph = shadeLum;
   if (trackIndex > 0.5) {
-    float wave = sin(uTime * 1.85 + cellIdPx.x * 0.28 + cellIdPx.y * 0.62) * 0.085;
+    float wave = sin(uTime * 1.85 + cellIdPx.x * 0.28 + cellIdPx.y * 0.62) * (0.12 + 0.06 * closeDive);
     lumForGlyph = clamp(shadeLum + wave * ndotl, 0.0, 1.0);
   }
 
-  float glyphRaw = sampleGlyph(trackIndex, clamp(pow(max(lumForGlyph, 0.0), 0.82), 0.0, 1.0), cellLocal);
-  float glyph = smoothstep(0.16, 0.76, glyphRaw);
+  float glyphRaw = sampleGlyph(trackIndex, clamp(pow(max(lumForGlyph, 0.0), 0.78), 0.0, 1.0), cellLocal);
+  float glyph = smoothstep(0.14, 0.72, glyphRaw);
 
   vec3 shadowVoid = vec3(0.0118, 0.0196, 0.0314);
+  // Subtle dark topographic/bathymetric under-shading during close atmospheric dives
+  vec3 diveTopoUnderlay = mix(shadowVoid, gradedSmooth * (0.18 + 0.16 * ndotl), closeDive * smoothstep(0.0, 0.35, ndotlRaw));
   vec3 realisticLit = mix(shadowVoid, gradedSmooth * (uAmbientFloor + ndotl * 0.88), smoothstep(-0.08, 0.25, ndotlRaw))
     + vec3(0.75, 0.88, 0.98) * oceanSpec * 0.58;
   vec3 terminatorTint = vec3(0.76, 0.44, 0.22) * terminatorBand * 0.16;
 
+  // Curved sunlit atmospheric horizon scattering when grazing the limb during atmospheric dive
+  float horizonScat = pow(1.0 - ndv, 3.2) * smoothstep(-0.08, 0.48, ndotlRaw) * (0.20 + 0.38 * closeDive);
+  vec3 horizonGlow = vec3(0.42, 0.74, 0.92) * horizonScat;
+
   vec3 asciiColor;
   if (uPreset > 0.5 && uPreset < 1.5) {
-    vec3 oceanCyan = mix(vec3(0.10, 0.44, 0.64), vec3(0.56, 0.88, 0.96), clamp(cellTexLum + 0.16, 0.0, 1.0));
-    vec3 landGold = mix(vec3(0.52, 0.40, 0.24), vec3(0.92, 0.84, 0.66), clamp(cellTexLum * 1.15 + 0.10, 0.0, 1.0));
+    vec3 oceanCyan = mix(vec3(0.10, 0.44, 0.64), vec3(0.56, 0.88, 0.96), clamp(stretchedLum + 0.16, 0.0, 1.0));
+    vec3 landGold = mix(vec3(0.52, 0.40, 0.24), vec3(0.92, 0.84, 0.66), clamp(stretchedLum * 1.15 + 0.10, 0.0, 1.0));
     vec3 tint = mix(landGold, oceanCyan, oceanMask);
-    vec3 ink = tint * (0.18 + ndotl * 0.94) + vec3(0.84, 0.96, 1.0) * oceanSpec * 0.72 + terminatorTint;
-    vec3 darkBg = mix(shadowVoid, tint * uCellBgFill, smoothstep(0.08, 0.65, ndotl));
+    vec3 ink = tint * (0.20 + ndotl * 0.94) + vec3(0.84, 0.96, 1.0) * oceanSpec * 0.72 + terminatorTint + horizonGlow;
+    vec3 darkBg = mix(diveTopoUnderlay, tint * uCellBgFill, smoothstep(0.08, 0.65, ndotl));
     asciiColor = mix(darkBg, ink, glyph * smoothstep(0.02, 0.20, ndotl + oceanSpec));
   } else if (uPreset >= 1.5) {
-    vec3 ink = gradedCell * (0.18 + 0.94 * ndotl) + vec3(0.82, 0.93, 0.98) * oceanSpec * 0.60 + terminatorTint;
+    vec3 ink = gradedCell * (0.20 + 0.94 * ndotl) + vec3(0.82, 0.93, 0.98) * oceanSpec * 0.60 + terminatorTint + horizonGlow;
     vec3 woven = mix(realisticLit * 0.82, ink, glyph * smoothstep(0.08, 0.42, ndotl + oceanSpec) * 0.58);
     asciiColor = mix(realisticLit, woven, 0.78);
   } else {
-    float rimWrap = pow(1.0 - max(dot(N, V), 0.0), 3.0) * smoothstep(-0.15, 0.55, ndotlRaw) * 0.14;
-    vec3 ink = gradedCell * (0.18 + 1.02 * pow(ndotl, 0.84)) * landPop
-      + uHighlightTint * rimWrap
+    vec3 ink = gradedCell * (0.22 + 1.02 * pow(ndotl, 0.82)) * landPop
+      + horizonGlow
       + vec3(0.80, 0.92, 0.98) * oceanSpec * 0.78
       + terminatorTint;
-    // Zero visible square cell boxes — pure #030508 obsidian void between glyphs
-    asciiColor = mix(shadowVoid, ink, glyph * smoothstep(0.02, 0.20, ndotl + oceanSpec * 1.1));
+    asciiColor = mix(diveTopoUnderlay, ink, glyph * smoothstep(0.02, 0.18, ndotl + oceanSpec * 1.1));
   }
 
   vec3 litOut = mix(realisticLit, asciiColor, uAsciiIntensity);
@@ -293,13 +291,22 @@ void main() {
     litOut *= uMaxLuminance / maxChannel;
   }
 
-  // Sharp antique-gold night city lights (brightest hubs ~1.15 for delicate HDR Bloom)
+  // 100% ASCII Golden Night City Lights (zero raw photographic night split!)
   vec3 nightGlow = vec3(0.0);
   if (uHasNightMap > 0.5) {
-    float nightFactor = smoothstep(0.14, -0.22, ndotlRaw);
-    vec3 city = texture2D(uNightMap, eqUv).rgb;
-    float cityPeak = smoothstep(0.08, 0.92, dot(city, vec3(0.299, 0.587, 0.114)));
-    nightGlow = city * mix(vec3(0.95, 0.68, 0.34), vec3(1.16, 0.92, 0.58), cityPeak) * nightFactor * 1.04;
+    float nightFactor = smoothstep(0.12, -0.20, ndotlRaw);
+    vec3 cityPhoto = texture2D(uNightMap, eqUv).rgb;
+    vec3 cityCell = texture2D(uNightMap, eqUvCell).rgb;
+    float cityLum = clamp(dot(cityCell, vec3(0.299, 0.587, 0.114)) * 1.45, 0.0, 1.0);
+    if (cityLum > 0.04 || dot(cityPhoto, vec3(0.333)) > 0.04) {
+      float cityPeak = smoothstep(0.16, 0.88, cityLum);
+      vec3 goldCol = mix(vec3(0.95, 0.66, 0.28), vec3(1.16, 0.92, 0.56), cityPeak);
+      float cityGlyphRaw = sampleGlyph(0.0, clamp(0.16 + cityLum * 0.84, 0.0, 1.0), cellLocal);
+      float cityGlyph = smoothstep(0.12, 0.68, cityGlyphRaw) * smoothstep(0.06, 0.22, cityLum);
+      vec3 asciiCity = goldCol * cityGlyph * (0.55 + 0.62 * cityPeak);
+      vec3 photoCity = cityPhoto * mix(vec3(0.95, 0.68, 0.34), vec3(1.15, 0.90, 0.55), cityPeak);
+      nightGlow = mix(photoCity, asciiCity, uAsciiIntensity) * nightFactor;
+    }
   }
 
   gl_FragColor = vec4(litOut + nightGlow, uOpacity);
@@ -345,6 +352,7 @@ export function createEarthTileMaterial(options: {
     uDpr: { value: options.dpr },
     uCellSizeCss: { value: new THREE.Vector2(ASCII_CELL_WIDTH_PX, ASCII_CELL_HEIGHT_PX) },
     uCellScale: { value: 1.0 },
+    uAltitudeKm: { value: 20_000 },
     uPreset: { value: tuning.mode },
     uElevationScale: { value: 6.0 },
     uTileSpanMeters: { value: options.tileSpanMeters },

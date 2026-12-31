@@ -74,4 +74,55 @@ describe('CameraRig', () => {
     expect(arrived.isFlyingTo).toBe(false);
     expect(arrived.altitudeKm).toBeCloseTo(15_000, -1);
   });
+
+  it('supports flight speed gears (precision/cruise/warp) and horizon view mode', () => {
+    const rig = new CameraRig({ focusId: 'earth', focusRadiusKm: EARTH_R });
+    rig.snapToFocus('earth', EARTH_POS, EARTH_R * 4, EARTH_R);
+    expect(rig.getFlightGear()).toBe('cruise');
+    rig.setFlightGear('precision');
+    expect(rig.getFlightGear()).toBe('precision');
+    rig.cycleFlightGear();
+    expect(rig.getFlightGear()).toBe('cruise');
+    rig.cycleFlightGear();
+    expect(rig.getFlightGear()).toBe('warp');
+
+    rig.setViewMode('horizon');
+    for (let i = 0; i < 40; i++) {
+      rig.step(0.05, EARTH_POS, EARTH_R);
+    }
+    const horizonPose = rig.getPose();
+    expect(horizonPose.viewMode).toBe('horizon');
+    expect(horizonPose.tiltDeg).toBeGreaterThan(35);
+
+    rig.cycleViewMode();
+    expect(rig.getViewMode()).toBe('free');
+    rig.cycleViewMode();
+    expect(rig.getViewMode()).toBe('orbit');
+  });
+
+  it('enforces elastic observable-universe boundary and exposes nearBoundary flag', () => {
+    const boundaryRadius = 1_000_000;
+    const rig = new CameraRig({
+      focusId: 'earth',
+      focusRadiusKm: EARTH_R,
+      boundaryCenter: { x: 0, y: 0, z: 0 },
+      boundaryRadiusKm: boundaryRadius,
+    });
+    rig.snapToFocus('earth', { x: boundaryRadius * 0.92, y: 0, z: 0 }, 5_000, EARTH_R);
+    rig.setFlightGear('warp');
+
+    for (let i = 0; i < 40; i++) {
+      rig.step(0.08, { x: boundaryRadius * 0.92, y: 0, z: 0 }, EARTH_R, {
+        forward: 1,
+        right: 0,
+        up: 0,
+        boost: true,
+      });
+    }
+    const pose = rig.getPose();
+    const dist = Math.hypot(pose.position.x, pose.position.y, pose.position.z);
+    expect(Number.isFinite(dist)).toBe(true);
+    expect(dist).toBeLessThanOrEqual(boundaryRadius);
+    expect(pose.nearBoundary).toBe(true);
+  });
 });

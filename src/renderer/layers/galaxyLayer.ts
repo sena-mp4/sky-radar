@@ -1,12 +1,13 @@
 /**
- * Deep-space & Galactic living layer:
- *  - True 3D parallax catalog stars (public/data/stars.json) with spectral colors & HDR glow.
- *  - Differentially rotating Milky Way spiral (inner arms orbit faster than outer arms on GPU).
- *  - Sagittarius A* event horizon + tilted HDR glowing accretion disk + photon ring.
- *  - 5 fly-through volumetric nebulae (Orion, Carina, Eagle, Crab, Lagoon) with non-ASCII fBM gas
- *    and embedded hot young HDR stars.
- *
- * Every custom ShaderMaterial explicitly includes Three.js logarithmic depth buffer chunks.
+ * Deep-space & Galactic 100% Universal ASCII layer:
+ *  - True 3D parallax catalog stars (stars.json) rendered with crisp ASCII sprites (`.·:+*xo`).
+ *  - Wide, flat, 4-arm logarithmic spiral Milky Way tilted ~60° to the ecliptic, separated
+ *    far outside the Solar System (`>= 100×` Pluto orbit) so it never intersects planets.
+ *    Inside planetary/solar scale a distant celestial sky-band wraps cleanly around the far sky.
+ *  - Sagittarius A* pitch-black depth-writing event horizon + relativistic ASCII accretion vortex.
+ *  - 5 fly-through volumetric nebulae shaded in screen-space Track 2 ASCII gas.
+ *  - Strict depthTest: true on all elements so opaque planets ALWAYS occlude deep space.
+ *  - All 4 Three.js logarithmic depth buffer chunks explicitly included.
  */
 
 import * as THREE from 'three';
@@ -15,26 +16,40 @@ import {
   NEBULA_DEFS,
   type CelestialRegistry,
 } from '../../core/celestialRegistry';
-import type { LayerPreferences, QualityProfile } from '../../core/preferences';
+import type { LayerPreferences, QualityProfile, VisualPreset } from '../../core/preferences';
 import {
+  GALAXY_BASE_KM,
   GALAXY_RADIUS_LY,
   galacticLyToWorldKm,
   worldToCameraRelative,
 } from '../../core/universeScale';
+import {
+  createCelestialGlyphSpriteSheet,
+  STAR_GLYPH_COUNT,
+  type CelestialGlyphSpriteHandle,
+} from '../ascii/celestialGlyphSprites';
 import { NOCTURNAL_NEBULA_PALETTES } from '../ascii/celestialPalette';
+import {
+  createGlyphAtlas,
+  getResponsiveCellSizeCss,
+  type GlyphAtlasHandle,
+} from '../ascii/glyphAtlas';
 import type { PickableEntry, SceneFrameContext, UniverseSceneLayer } from '../universeEngine';
 
 type StarRecord = [number, number, number, number, string?];
 
 const DEG2RAD = Math.PI / 180;
+/** Max spiral arm radius kept strictly smaller than Sgr A* distance so arms never swallow Sol. */
+const MILKY_WAY_SPIRAL_RADIUS_KM =
+  Math.min(1.55e12, (galacticLyToWorldKm(GALAXY_RADIUS_LY) - GALAXY_BASE_KM) * 0.92);
 
 function bvToRgb(bv: number): [number, number, number] {
   const t = Math.max(-0.35, Math.min(2.0, bv));
-  if (t < -0.1) return [0.68, 0.80, 1.0]; // O/B hot blue-white
-  if (t < 0.25) return [0.88, 0.93, 1.0]; // A white-blue
-  if (t < 0.6) return [1.0, 0.97, 0.90]; // F/G warm white-gold
-  if (t < 1.15) return [1.0, 0.84, 0.62]; // K amber
-  return [1.0, 0.64, 0.45]; // M cool red-orange
+  if (t < -0.1) return [0.68, 0.80, 1.0];
+  if (t < 0.25) return [0.88, 0.93, 1.0];
+  if (t < 0.6) return [1.0, 0.97, 0.90];
+  if (t < 1.15) return [1.0, 0.84, 0.62];
+  return [1.0, 0.64, 0.45];
 }
 
 function hashFloat(i: number): number {
@@ -53,24 +68,26 @@ const STAR_VERT = /* glsl */ `
 attribute float aSize;
 attribute float aPhase;
 attribute float aHdr;
+attribute float aGlyph;
 uniform float uTime;
 uniform float uPixelRatio;
 
 varying vec3 vColor;
 varying float vTwinkle;
 varying float vHdr;
+varying float vGlyph;
 
 void main() {
   vColor = color;
   vHdr = aHdr;
+  vGlyph = aGlyph;
   float wave = sin(uTime * (0.45 + fract(aPhase) * 0.85) + aPhase * 6.2831);
   vTwinkle = 0.86 + 0.14 * wave;
 
   vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
   float dist = max(1.0, -mvPos.z);
-  // Subtle intensification when approaching a nearby star in 3D parallax space
-  float proxBoost = clamp(1.0 + 4.5e9 / dist, 1.0, 2.2);
-  gl_PointSize = clamp(aSize * uPixelRatio * proxBoost, 1.1, 18.0);
+  float proxBoost = clamp(1.0 + 3.5e11 / dist, 1.0, 2.3);
+  gl_PointSize = clamp(aSize * uPixelRatio * proxBoost, 3.0, 20.0);
   gl_Position = projectionMatrix * mvPos;
   #include <logdepthbuf_vertex>
 }
@@ -80,23 +97,34 @@ const STAR_FRAG = /* glsl */ `
 #include <common>
 #include <logdepthbuf_pars_fragment>
 
+uniform sampler2D uSpriteSheet;
 uniform float uOpacity;
+uniform float uAsciiIntensity;
 varying vec3 vColor;
 varying float vTwinkle;
 varying float vHdr;
+varying float vGlyph;
 
 void main() {
   vec2 p = gl_PointCoord - vec2(0.5);
   float r = length(p) * 2.0;
   if (r > 1.0) discard;
 
-  float core = exp(-r * r * 6.5);
-  float halo = exp(-r * r * 2.1) * 0.42;
-  float alpha = (core + halo) * uOpacity * vTwinkle;
+  float core = exp(-r * r * 6.0);
+  float halo = exp(-r * r * 2.0) * 0.36;
+  float dotMask = clamp(core + halo, 0.0, 1.0);
 
-  // Bright stars carry HDR radiance (>1.0) to trigger soft selective Bloom
-  vec3 col = vColor * (core * vHdr + halo * 0.65);
-  gl_FragColor = vec4(col, alpha);
+  // Sample crisp celestial ASCII sprite (. middle-dot : + * x o)
+  float col = clamp(floor(vGlyph), 0.0, ${(STAR_GLYPH_COUNT - 1).toFixed(1)});
+  vec2 uv = vec2((col + clamp(gl_PointCoord.x, 0.04, 0.96)) / ${STAR_GLYPH_COUNT.toFixed(1)}, clamp(1.0 - gl_PointCoord.y, 0.04, 0.96));
+  float glyphAlpha = smoothstep(0.18, 0.78, texture2D(uSpriteSheet, uv).r);
+
+  float mask = mix(dotMask, max(glyphAlpha, core * 0.18), uAsciiIntensity);
+  float alpha = mask * uOpacity * vTwinkle;
+  if (alpha < 0.02) discard;
+
+  vec3 colOut = vColor * mix(0.88, vHdr, max(glyphAlpha, core));
+  gl_FragColor = vec4(colOut, alpha);
   #include <logdepthbuf_fragment>
 }
 `;
@@ -110,26 +138,29 @@ attribute float aAngle;
 attribute float aHeight;
 attribute float aSize;
 attribute float aHdr;
+attribute float aGlyph;
 uniform float uTime;
 uniform float uPixelRatio;
+uniform float uSpiralRadiusKm;
 
 varying vec3 vColor;
 varying float vHdr;
+varying float vGlyph;
 
 void main() {
   vColor = color;
   vHdr = aHdr;
+  vGlyph = aGlyph;
 
-  // Differential rotation: inner spiral arms orbit markedly faster than outer rim
   float rNorm = clamp(aRadius, 0.01, 1.0);
-  float omega = 0.018 / (rNorm + 0.16);
+  float omega = 0.010 / (rNorm + 0.18);
   float angle = aAngle + uTime * omega;
-  float radiusKm = aRadius * 8.95e10;
+  float radiusKm = aRadius * uSpiralRadiusKm;
 
   vec3 pos = vec3(cos(angle) * radiusKm, aHeight, sin(angle) * radiusKm);
   vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
-  float dist = max(1e6, -mvPos.z);
-  gl_PointSize = clamp(aSize * uPixelRatio * (1.2e11 / (dist + 6.0e10)), 1.0, 9.0);
+  float dist = max(1e9, -mvPos.z);
+  gl_PointSize = clamp(aSize * uPixelRatio * (1.8e12 / (dist + 1.1e12)), 2.5, 11.0);
   gl_Position = projectionMatrix * mvPos;
   #include <logdepthbuf_vertex>
 }
@@ -139,17 +170,112 @@ const MILKYWAY_FRAG = /* glsl */ `
 #include <common>
 #include <logdepthbuf_pars_fragment>
 
+uniform sampler2D uSpriteSheet;
 uniform float uOpacity;
+uniform float uAsciiIntensity;
 varying vec3 vColor;
 varying float vHdr;
+varying float vGlyph;
 
 void main() {
   vec2 p = gl_PointCoord - vec2(0.5);
   float r = length(p) * 2.0;
   if (r > 1.0) discard;
-  float glow = exp(-r * r * 3.8);
-  vec3 col = vColor * vHdr * (0.55 + 0.45 * glow);
-  gl_FragColor = vec4(col, glow * uOpacity);
+
+  float dotGlow = exp(-r * r * 3.8);
+  float colIdx = clamp(floor(vGlyph), 0.0, ${(STAR_GLYPH_COUNT - 1).toFixed(1)});
+  vec2 sUv = vec2((colIdx + clamp(gl_PointCoord.x, 0.05, 0.95)) / ${STAR_GLYPH_COUNT.toFixed(1)}, clamp(1.0 - gl_PointCoord.y, 0.05, 0.95));
+  float glyph = smoothstep(0.18, 0.78, texture2D(uSpriteSheet, sUv).r);
+
+  float mask = mix(dotGlow, glyph * 0.92 + dotGlow * 0.14, uAsciiIntensity);
+  float alpha = mask * uOpacity;
+  if (alpha < 0.015) discard;
+
+  vec3 col = vColor * vHdr * (0.58 + 0.42 * mask);
+  gl_FragColor = vec4(col, alpha);
+  #include <logdepthbuf_fragment>
+}
+`;
+
+const SKYBAND_VERT = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_vertex>
+varying vec3 vDir;
+void main() {
+  vDir = normalize(position);
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  #include <logdepthbuf_vertex>
+}
+`;
+
+const SKYBAND_FRAG = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_fragment>
+
+uniform sampler2D uAtlas;
+uniform float uOpacity;
+uniform float uTime;
+uniform float uAsciiIntensity;
+uniform float uDpr;
+uniform vec2 uCellSizeCss;
+varying vec3 vDir;
+
+float hash21(vec2 p) {
+  p = fract(p * vec2(127.1, 311.7));
+  p += dot(p, p + 41.2);
+  return fract(p.x * p.y);
+}
+float noise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
+    mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
+    f.y
+  );
+}
+float fbm(vec2 p) {
+  float v = 0.0;
+  float a = 0.5;
+  for (int i = 0; i < 4; i++) {
+    v += a * noise(p);
+    p *= 2.06;
+    a *= 0.5;
+  }
+  return v;
+}
+float sampleTrack2(float lumIndex, vec2 cellUv) {
+  float col = clamp(floor(lumIndex * 15.999), 0.0, 15.0);
+  vec2 uv = vec2((col + clamp(cellUv.x, 0.04, 0.96)) / 16.0, (2.0 + clamp(1.0 - cellUv.y, 0.04, 0.96)) / 3.0);
+  return texture2D(uAtlas, uv).r;
+}
+
+void main() {
+  if (uOpacity < 0.01) discard;
+  vec3 d = normalize(vDir);
+  // Galactic band latitude centered softly around equator of tilted sky sphere
+  float band = exp(-pow(d.y * 4.4, 2.0));
+  if (band < 0.02) discard;
+
+  float lon = atan(d.z, d.x);
+  vec2 cellSizePx = max(vec2(4.0, 6.0), uCellSizeCss * uDpr);
+  vec2 cellLocal = fract(gl_FragCoord.xy / cellSizePx);
+
+  float n1 = fbm(vec2(lon * 2.8 + uTime * 0.002, d.y * 9.0));
+  float n2 = fbm(vec2(lon * 5.6 - n1 * 0.8, d.y * 16.0));
+  // Dark dust lane bisecting the Milky Way plane
+  float dust = 1.0 - exp(-pow((d.y - (n1 - 0.5) * 0.08) * 14.0, 2.0)) * 0.58;
+  float density = band * smoothstep(0.24, 0.85, n1 * 0.58 + n2 * 0.42) * dust;
+  if (density < 0.03) discard;
+
+  vec3 col = mix(vec3(0.20, 0.30, 0.48), vec3(0.66, 0.60, 0.54), smoothstep(0.32, 0.78, n2));
+  float glyph = smoothstep(0.16, 0.74, sampleTrack2(clamp(density * 1.15, 0.0, 1.0), cellLocal));
+  vec3 colOut = col * mix(1.0, glyph * 1.25, uAsciiIntensity);
+  float alpha = density * uOpacity * mix(0.45, mix(0.05, 0.78, glyph), uAsciiIntensity);
+  if (alpha < 0.01) discard;
+
+  gl_FragColor = vec4(colOut, alpha);
   #include <logdepthbuf_fragment>
 }
 `;
@@ -171,9 +297,13 @@ const ACCRETION_FRAG = /* glsl */ `
 #include <common>
 #include <logdepthbuf_pars_fragment>
 
+uniform sampler2D uAtlas;
 uniform float uTime;
 uniform float uInner;
 uniform float uOuter;
+uniform float uAsciiIntensity;
+uniform float uDpr;
+uniform vec2 uCellSizeCss;
 
 varying vec2 vLocal;
 
@@ -182,7 +312,6 @@ float hash21(vec2 p) {
   p += dot(p, p + 45.32);
   return fract(p.x * p.y);
 }
-
 float noise(vec2 p) {
   vec2 i = floor(p);
   vec2 f = fract(p);
@@ -193,6 +322,11 @@ float noise(vec2 p) {
     f.y
   );
 }
+float sampleTrack2(float lumIndex, vec2 cellUv) {
+  float col = clamp(floor(lumIndex * 15.999), 0.0, 15.0);
+  vec2 uv = vec2((col + clamp(cellUv.x, 0.04, 0.96)) / 16.0, (2.0 + clamp(1.0 - cellUv.y, 0.04, 0.96)) / 3.0);
+  return texture2D(uAtlas, uv).r;
+}
 
 void main() {
   float r = length(vLocal);
@@ -201,16 +335,17 @@ void main() {
   if (edgeMask < 0.01) discard;
 
   float angle = atan(vLocal.y, vLocal.x);
-  // Relativistic swirl faster near the event horizon
   float swirl = angle + uTime * (0.95 / (rNorm + 0.25)) + rNorm * 5.2;
   float streak = noise(vec2(cos(swirl) * 2.4 + 2.0, rNorm * 9.0 - uTime * 0.22));
   float fine = noise(vec2(swirl * 3.0, rNorm * 22.0));
   float density = (0.48 + 0.52 * streak) * (0.72 + 0.28 * fine);
-
-  // Subtle Doppler beaming (one side brighter & hotter)
   float doppler = 0.78 + 0.42 * cos(angle - 0.6);
 
-  vec3 innerHot = vec3(1.55, 1.32, 0.92); // HDR core triggering soft Bloom
+  vec2 cellSizePx = max(vec2(4.0, 6.0), uCellSizeCss * uDpr);
+  vec2 cellLocal = fract(gl_FragCoord.xy / cellSizePx);
+  float glyph = smoothstep(0.14, 0.72, sampleTrack2(clamp(density * edgeMask * 1.1, 0.0, 1.0), cellLocal));
+
+  vec3 innerHot = vec3(1.55, 1.32, 0.92);
   vec3 midAmber = vec3(1.28, 0.68, 0.28);
   vec3 outerEmber = vec3(0.42, 0.16, 0.09);
 
@@ -219,7 +354,9 @@ void main() {
     : mix(midAmber, outerEmber, (rNorm - 0.35) / 0.65);
 
   col *= density * doppler;
-  gl_FragColor = vec4(col, edgeMask * density * 0.92);
+  vec3 outCol = mix(col, col * (0.14 + 1.08 * glyph), uAsciiIntensity);
+  float alpha = edgeMask * density * mix(0.92, mix(0.16, 1.0, glyph), uAsciiIntensity);
+  gl_FragColor = vec4(outCol, alpha);
   #include <logdepthbuf_fragment>
 }
 `;
@@ -241,12 +378,16 @@ const NEBULA_FRAG = /* glsl */ `
 #include <common>
 #include <logdepthbuf_pars_fragment>
 
+uniform sampler2D uAtlas;
 uniform vec3 uCoreColor;
 uniform vec3 uOuterColor;
 uniform vec3 uAccentColor;
 uniform float uTime;
 uniform float uSeed;
 uniform float uOpacity;
+uniform float uAsciiIntensity;
+uniform float uDpr;
+uniform vec2 uCellSizeCss;
 
 varying vec2 vUv;
 
@@ -255,7 +396,6 @@ float hash21(vec2 p) {
   p += dot(p, p + 34.23);
   return fract(p.x * p.y);
 }
-
 float noise(vec2 p) {
   vec2 i = floor(p);
   vec2 f = fract(p);
@@ -266,7 +406,6 @@ float noise(vec2 p) {
     f.y
   );
 }
-
 float fbm(vec2 p) {
   float value = 0.0;
   float amp = 0.5;
@@ -277,6 +416,11 @@ float fbm(vec2 p) {
     amp *= 0.5;
   }
   return value;
+}
+float sampleTrack2(float lumIndex, vec2 cellUv) {
+  float col = clamp(floor(lumIndex * 15.999), 0.0, 15.0);
+  vec2 uv = vec2((col + clamp(cellUv.x, 0.04, 0.96)) / 16.0, (2.0 + clamp(1.0 - cellUv.y, 0.04, 0.96)) / 3.0);
+  return texture2D(uAtlas, uv).r;
 }
 
 void main() {
@@ -289,16 +433,22 @@ void main() {
   float n1 = fbm(vUv * 3.4 + drift + uSeed);
   float n2 = fbm(vUv * 5.8 - drift * 1.3 + n1 * 0.85);
   float cloud = smoothstep(0.24, 0.86, n1 * 0.55 + n2 * 0.45) * radial;
+  if (cloud < 0.02) discard;
 
-  // Soft luminous filaments + subtle HDR core triggering ethereal bloom
   vec3 col = mix(uOuterColor, uCoreColor, smoothstep(0.15, 0.72, n2));
   col = mix(col, uAccentColor, smoothstep(0.62, 0.96, n1 * radial) * 0.65);
 
-  float coreHot = exp(-dist * dist * 4.5) * 0.58;
-  vec3 hdrGlow = col * (0.48 + coreHot * 1.15);
-  float alpha = cloud * (0.28 + coreHot * 0.45) * uOpacity;
+  vec2 cellSizePx = max(vec2(4.0, 6.0), uCellSizeCss * uDpr);
+  vec2 cellLocal = fract(gl_FragCoord.xy / cellSizePx);
+  float glyph = smoothstep(0.16, 0.74, sampleTrack2(clamp(cloud * 1.15, 0.0, 1.0), cellLocal));
 
-  gl_FragColor = vec4(hdrGlow, alpha);
+  float coreHot = exp(-dist * dist * 4.5) * 0.56;
+  vec3 photoCol = col * (0.46 + coreHot * 1.12);
+  vec3 asciiCol = col * (0.48 + coreHot * 1.15) * (0.08 + 1.14 * glyph);
+  vec3 finalCol = mix(photoCol, asciiCol, uAsciiIntensity);
+  float alpha = cloud * (0.28 + coreHot * 0.44) * uOpacity * mix(1.0, mix(0.08, 1.0, glyph), uAsciiIntensity);
+
+  gl_FragColor = vec4(finalCol, alpha);
   #include <logdepthbuf_fragment>
 }
 `;
@@ -307,9 +457,12 @@ export class GalaxyLayer implements UniverseSceneLayer {
   public readonly group = new THREE.Group();
 
   private readonly registry: CelestialRegistry;
+  private readonly atlas: GlyphAtlasHandle;
+  private readonly starSprites: CelestialGlyphSpriteHandle;
   private readonly disposables: Array<{ dispose(): void }> = [];
   private readonly starGroup = new THREE.Group();
   private readonly galaxyGroup = new THREE.Group();
+  private readonly skyBandGroup = new THREE.Group();
   private readonly sgrGroup = new THREE.Group();
   private readonly nebulaGroup = new THREE.Group();
   private readonly nebulaEntries: Array<{
@@ -317,24 +470,36 @@ export class GalaxyLayer implements UniverseSceneLayer {
     group: THREE.Group;
     pickMesh: THREE.Mesh;
     materials: THREE.ShaderMaterial[];
+    starMat: THREE.ShaderMaterial;
     worldPos: { x: number; y: number; z: number };
     radiusKm: number;
   }> = [];
 
   private starMaterial: THREE.ShaderMaterial | null = null;
   private milkyWayMaterial: THREE.ShaderMaterial | null = null;
+  private skyBandMaterial: THREE.ShaderMaterial | null = null;
   private accretionMaterial: THREE.ShaderMaterial | null = null;
   private sgrPickMesh!: THREE.Mesh;
   private layerPrefs: LayerPreferences;
+  private asciiIntensity = 0.72;
   private pickables: PickableEntry[] = [];
   private disposed = false;
 
-  constructor(registry: CelestialRegistry, quality: QualityProfile, initialLayers: LayerPreferences) {
+  constructor(
+    registry: CelestialRegistry,
+    quality: QualityProfile,
+    initialLayers: LayerPreferences,
+    initialAsciiIntensity = 0.72,
+  ) {
     this.registry = registry;
     this.layerPrefs = { ...initialLayers };
+    this.asciiIntensity = Math.max(0, Math.min(1, initialAsciiIntensity));
+    this.atlas = createGlyphAtlas();
+    this.starSprites = createCelestialGlyphSpriteSheet();
 
-    this.group.add(this.starGroup, this.galaxyGroup, this.sgrGroup, this.nebulaGroup);
+    this.group.add(this.skyBandGroup, this.starGroup, this.galaxyGroup, this.sgrGroup, this.nebulaGroup);
 
+    this.buildDistantSkyBand();
     this.buildMilkyWay(quality);
     this.buildSagittariusA();
     this.buildVolumetricNebulae();
@@ -346,7 +511,22 @@ export class GalaxyLayer implements UniverseSceneLayer {
     this.layerPrefs = { ...layers };
     this.starGroup.visible = layers.stars;
     this.galaxyGroup.visible = layers.milkyWay;
+    this.skyBandGroup.visible = layers.milkyWay;
     this.nebulaGroup.visible = layers.milkyWay || layers.stars;
+  }
+
+  public setVisualPreferences(_preset: VisualPreset, asciiIntensity: number): void {
+    this.asciiIntensity = Math.max(0, Math.min(1, asciiIntensity));
+    if (this.starMaterial) this.starMaterial.uniforms.uAsciiIntensity.value = this.asciiIntensity;
+    if (this.milkyWayMaterial) this.milkyWayMaterial.uniforms.uAsciiIntensity.value = this.asciiIntensity;
+    if (this.skyBandMaterial) this.skyBandMaterial.uniforms.uAsciiIntensity.value = this.asciiIntensity;
+    if (this.accretionMaterial) this.accretionMaterial.uniforms.uAsciiIntensity.value = this.asciiIntensity;
+    for (const neb of this.nebulaEntries) {
+      neb.starMat.uniforms.uAsciiIntensity.value = this.asciiIntensity;
+      for (const mat of neb.materials) {
+        mat.uniforms.uAsciiIntensity.value = this.asciiIntensity;
+      }
+    }
   }
 
   public getPickables(): PickableEntry[] {
@@ -355,10 +535,22 @@ export class GalaxyLayer implements UniverseSceneLayer {
 
   public update(ctx: SceneFrameContext): void {
     const camPos = ctx.cameraPose.position;
-    const { galaxy, solar } = ctx.scaleWeights;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2.0);
+    const { galaxy } = ctx.scaleWeights;
+    const dpr = ctx.dpr ?? Math.min(window.devicePixelRatio || 1, 2.0);
+    const cellCss = getResponsiveCellSizeCss(ctx.viewportWidth, dpr);
 
-    // Stars live in true 3D space centered around Solar System origin (0,0,0)
+    // Distant ASCII celestial Milky Way sky-band wraps cleanly around the far sky when inside Sol
+    this.skyBandGroup.position.set(0, 0, 0);
+    if (this.skyBandMaterial) {
+      this.skyBandMaterial.uniforms.uTime.value = ctx.elapsedSec;
+      this.skyBandMaterial.uniforms.uDpr.value = dpr;
+      this.skyBandMaterial.uniforms.uCellSizeCss.value.set(cellCss.widthCss, cellCss.heightCss);
+      this.skyBandMaterial.uniforms.uOpacity.value = this.layerPrefs.milkyWay
+        ? Math.max(0, (1 - galaxy * 0.85) * 0.52)
+        : 0;
+    }
+
+    // Catalog stars in true 3D space strictly outside the Solar System
     const sunRel = worldToCameraRelative({ x: 0, y: 0, z: 0 }, camPos);
     this.starGroup.position.set(sunRel.x, sunRel.y, sunRel.z);
     if (this.starMaterial) {
@@ -369,33 +561,41 @@ export class GalaxyLayer implements UniverseSceneLayer {
         : 0;
     }
 
-    // Milky Way spiral anchored at Sagittarius A* with GPU differential rotation
+    // True 3D multi-arm Milky Way spiral anchored at Sagittarius A* (never overlaps Sol)
     const sgrRel = worldToCameraRelative(GALACTIC_CENTER_WORLD_POS, camPos);
     this.galaxyGroup.position.set(sgrRel.x, sgrRel.y, sgrRel.z);
     if (this.milkyWayMaterial) {
       this.milkyWayMaterial.uniforms.uTime.value = ctx.elapsedSec;
       this.milkyWayMaterial.uniforms.uPixelRatio.value = dpr;
+      // Smoothly transition from distant sky-band inside Sol into the sprawling 3D spiral in Galaxy view
       this.milkyWayMaterial.uniforms.uOpacity.value = this.layerPrefs.milkyWay
-        ? 0.22 + galaxy * 0.72 + solar * 0.14
+        ? 0.14 + galaxy * 0.82
         : 0;
     }
 
-    // Sagittarius A* black hole + tilted glowing accretion disk
+    // Sagittarius A* black hole + ASCII relativistic accretion disk
     this.sgrGroup.position.set(sgrRel.x, sgrRel.y, sgrRel.z);
     if (this.accretionMaterial) {
       this.accretionMaterial.uniforms.uTime.value = ctx.elapsedSec;
+      this.accretionMaterial.uniforms.uDpr.value = dpr;
+      this.accretionMaterial.uniforms.uCellSizeCss.value.set(cellCss.widthCss, cellCss.heightCss);
     }
 
-    // 5 Fly-through volumetric nebulae anchored in 3D galactic coordinates
+    // 5 Fly-through volumetric ASCII nebulae anchored far beyond Pluto
     for (const neb of this.nebulaEntries) {
       const nRel = worldToCameraRelative(neb.worldPos, camPos);
       neb.group.position.set(nRel.x, nRel.y, nRel.z);
       const dist = Math.hypot(nRel.x, nRel.y, nRel.z);
-      // Stay softly ethereal from afar, bloom gently when flying inside
-      const nearFade = Math.min(1.0, Math.max(0.32, dist / (neb.radiusKm * 0.45)));
-      const nebOpacity = (0.34 + galaxy * 0.56 + solar * 0.18) * nearFade;
+      const nearFade = Math.min(1.0, Math.max(0.35, dist / (neb.radiusKm * 0.45)));
+      // Keep nebulae subtle from planetary orbits, blossoming smoothly in galactic view
+      const nebOpacity = (0.14 + galaxy * 0.72) * nearFade;
+      neb.starMat.uniforms.uTime.value = ctx.elapsedSec;
+      neb.starMat.uniforms.uPixelRatio.value = dpr;
+      neb.starMat.uniforms.uOpacity.value = 0.35 + galaxy * 0.55;
       for (const mat of neb.materials) {
         mat.uniforms.uTime.value = ctx.elapsedSec;
+        mat.uniforms.uDpr.value = dpr;
+        mat.uniforms.uCellSizeCss.value.set(cellCss.widthCss, cellCss.heightCss);
         mat.uniforms.uOpacity.value = nebOpacity;
       }
     }
@@ -404,7 +604,37 @@ export class GalaxyLayer implements UniverseSceneLayer {
   public dispose(): void {
     this.disposed = true;
     for (const d of this.disposables) d.dispose();
+    this.atlas.dispose();
+    this.starSprites.dispose();
     this.disposables.length = 0;
+  }
+
+  private buildDistantSkyBand(): void {
+    // Huge BackSide sky sphere centered on camera — strictly behind all planets via depthTest: true
+    const geo = new THREE.SphereGeometry(1.4e13, 48, 32);
+    const mat = new THREE.ShaderMaterial({
+      uniforms: {
+        uAtlas: { value: this.atlas.texture },
+        uOpacity: { value: 0.45 },
+        uTime: { value: 0 },
+        uAsciiIntensity: { value: this.asciiIntensity },
+        uDpr: { value: 1 },
+        uCellSizeCss: { value: new THREE.Vector2(5.5, 8.5) },
+      },
+      vertexShader: SKYBAND_VERT,
+      fragmentShader: SKYBAND_FRAG,
+      transparent: true,
+      depthWrite: false,
+      depthTest: true,
+      blending: THREE.AdditiveBlending,
+      side: THREE.BackSide,
+    });
+    this.skyBandMaterial = mat;
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.rotation.set(0.55, 0.25, -0.45);
+    mesh.frustumCulled = false;
+    this.skyBandGroup.add(mesh);
+    this.disposables.push(geo, mat);
   }
 
   private async loadCatalogStars(): Promise<void> {
@@ -420,6 +650,7 @@ export class GalaxyLayer implements UniverseSceneLayer {
       const sizes = new Float32Array(count);
       const phases = new Float32Array(count);
       const hdrs = new Float32Array(count);
+      const glyphs = new Float32Array(count);
 
       for (let i = 0; i < count; i++) {
         const [raHours, decDeg, mag, bv] = stars[i];
@@ -427,11 +658,11 @@ export class GalaxyLayer implements UniverseSceneLayer {
         const dec = decDeg * DEG2RAD;
         const cosDec = Math.cos(dec);
 
-        // Genuine 3D parallax shells: brighter stars sit closer so constellations dissolve as you leave Sol
         const magNorm = Math.max(0, Math.min(1, (mag + 1.5) / 8.0));
         const jitter = hashFloat(i * 17 + 3);
-        const depthLy = 40 + Math.pow(magNorm, 1.55) * 42_000 + jitter * (3_000 + magNorm * 18_000);
-        const distKm = Math.max(6.5e9, galacticLyToWorldKm(depthLy) * 1.45);
+        const depthLy = 45 + Math.pow(magNorm, 1.45) * 44_000 + jitter * (3_500 + magNorm * 22_000);
+        // Strictly outside planetary orbits (>= GALAXY_BASE_KM)
+        const distKm = Math.max(GALAXY_BASE_KM * 1.15, galacticLyToWorldKm(depthLy) * 1.15);
 
         positions[i * 3] = distKm * cosDec * Math.cos(ra);
         positions[i * 3 + 1] = distKm * Math.sin(dec);
@@ -443,10 +674,14 @@ export class GalaxyLayer implements UniverseSceneLayer {
         colors[i * 3 + 1] = g * (0.45 + 0.55 * brightness);
         colors[i * 3 + 2] = b * (0.45 + 0.55 * brightness);
 
-        sizes[i] = 1.6 + Math.pow(brightness, 2.0) * 4.4;
+        sizes[i] = 4.2 + Math.pow(brightness, 1.8) * 7.5;
         phases[i] = hashFloat(i * 31 + 11);
-        // Only genuinely bright stars cross HDR threshold (>1.0) for selective poignant Bloom
-        hdrs[i] = mag < 1.6 ? 1.38 + (1.6 - mag) * 0.22 : mag < 3.2 ? 0.96 : 0.72;
+        hdrs[i] = mag < 1.6 ? 1.38 + (1.6 - mag) * 0.22 : mag < 3.2 ? 0.96 : 0.74;
+        // Brightest stars get `*`/`x`/`o`, dimmest get `.`/`·`/`:`
+        glyphs[i] = Math.min(
+          STAR_GLYPH_COUNT - 1,
+          Math.floor(Math.pow(brightness, 1.1) * (STAR_GLYPH_COUNT - 0.01)),
+        );
       }
 
       const geo = new THREE.BufferGeometry();
@@ -455,18 +690,22 @@ export class GalaxyLayer implements UniverseSceneLayer {
       geo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
       geo.setAttribute('aPhase', new THREE.BufferAttribute(phases, 1));
       geo.setAttribute('aHdr', new THREE.BufferAttribute(hdrs, 1));
+      geo.setAttribute('aGlyph', new THREE.BufferAttribute(glyphs, 1));
 
       const mat = new THREE.ShaderMaterial({
         uniforms: {
+          uSpriteSheet: { value: this.starSprites.texture },
           uTime: { value: 0 },
           uPixelRatio: { value: 1 },
           uOpacity: { value: 0.9 },
+          uAsciiIntensity: { value: this.asciiIntensity },
         },
         vertexShader: STAR_VERT,
         fragmentShader: STAR_FRAG,
         vertexColors: true,
         transparent: true,
         depthWrite: false,
+        depthTest: true,
         blending: THREE.AdditiveBlending,
       });
 
@@ -476,14 +715,13 @@ export class GalaxyLayer implements UniverseSceneLayer {
       this.starGroup.add(pts);
       this.disposables.push(geo, mat);
     } catch {
-      // Graceful offline fallback: Milky Way spiral & nebulae remain rendered
+      // Graceful offline fallback
     }
   }
 
   private buildMilkyWay(quality: QualityProfile): void {
-    const count = quality === 'balanced' ? 10_000 : quality === 'ultra' ? 20_000 : 15_000;
+    const count = quality === 'balanced' ? 11_000 : quality === 'ultra' ? 22_000 : 16_000;
     const arms = 4;
-    const maxRadius = galacticLyToWorldKm(GALAXY_RADIUS_LY);
 
     const dummyPos = new Float32Array(count * 3);
     const colors = new Float32Array(count * 3);
@@ -492,6 +730,7 @@ export class GalaxyLayer implements UniverseSceneLayer {
     const heights = new Float32Array(count);
     const sizes = new Float32Array(count);
     const hdrs = new Float32Array(count);
+    const glyphs = new Float32Array(count);
 
     let seed = 42_1337;
     const rand = (): number => {
@@ -506,24 +745,25 @@ export class GalaxyLayer implements UniverseSceneLayer {
     const tmp = new THREE.Color();
 
     for (let i = 0; i < count; i++) {
-      const rNorm = Math.pow(rand(), 1.55);
+      const rNorm = Math.pow(rand(), 1.48);
       const armIndex = i % arms;
       const armAngle = (armIndex / arms) * Math.PI * 2;
-      const spiralTwist = rNorm * 4.65;
-      const spread = (rand() - 0.5) * (0.36 + rNorm * 0.92);
+      const spiralTwist = rNorm * 4.85;
+      const spread = (rand() - 0.5) * (0.34 + rNorm * 0.88);
       const angle = armAngle + spiralTwist + spread;
-      const height = (rand() - 0.5) * maxRadius * (0.036 + 0.085 * Math.exp(-rNorm * 4.5));
+      const height =
+        (rand() - 0.5) * MILKY_WAY_SPIRAL_RADIUS_KM * (0.028 + 0.065 * Math.exp(-rNorm * 4.5));
 
       radii[i] = rNorm;
       angles[i] = angle;
       heights[i] = height;
 
-      if (rNorm < 0.18) {
-        tmp.copy(coreColor).lerp(armColor, rNorm / 0.18);
+      if (rNorm < 0.16) {
+        tmp.copy(coreColor).lerp(armColor, rNorm / 0.16);
       } else if (rand() < 0.12) {
         tmp.copy(nebulaTint).lerp(armColor, rand() * 0.5);
       } else {
-        tmp.copy(armColor).lerp(dustColor, Math.min(1, (rNorm - 0.18) * 1.15));
+        tmp.copy(armColor).lerp(dustColor, Math.min(1, (rNorm - 0.16) * 1.15));
       }
 
       const jitter = 0.55 + rand() * 0.45;
@@ -531,8 +771,9 @@ export class GalaxyLayer implements UniverseSceneLayer {
       colors[i * 3 + 1] = tmp.g * jitter;
       colors[i * 3 + 2] = tmp.b * jitter;
 
-      sizes[i] = 1.6 + rand() * (rNorm < 0.2 ? 3.8 : 2.6);
+      sizes[i] = 3.2 + rand() * (rNorm < 0.2 ? 4.8 : 3.4);
       hdrs[i] = rNorm < 0.12 ? 1.28 + rand() * 0.42 : 0.72 + rand() * 0.42;
+      glyphs[i] = rNorm < 0.14 ? 4 + Math.floor(rand() * 3) : Math.floor(rand() * 5);
     }
 
     const geo = new THREE.BufferGeometry();
@@ -543,35 +784,40 @@ export class GalaxyLayer implements UniverseSceneLayer {
     geo.setAttribute('aHeight', new THREE.BufferAttribute(heights, 1));
     geo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
     geo.setAttribute('aHdr', new THREE.BufferAttribute(hdrs, 1));
+    geo.setAttribute('aGlyph', new THREE.BufferAttribute(glyphs, 1));
 
     const mat = new THREE.ShaderMaterial({
       uniforms: {
+        uSpriteSheet: { value: this.starSprites.texture },
         uTime: { value: 0 },
         uPixelRatio: { value: 1 },
         uOpacity: { value: 0.45 },
+        uAsciiIntensity: { value: this.asciiIntensity },
+        uSpiralRadiusKm: { value: MILKY_WAY_SPIRAL_RADIUS_KM },
       },
       vertexShader: MILKYWAY_VERT,
       fragmentShader: MILKYWAY_FRAG,
       vertexColors: true,
       transparent: true,
       depthWrite: false,
+      depthTest: true,
       blending: THREE.AdditiveBlending,
     });
 
     this.milkyWayMaterial = mat;
     const pts = new THREE.Points(geo, mat);
     pts.frustumCulled = false;
-    this.galaxyGroup.rotation.set(0.45, 0.2, -0.3);
+    // Tilted ~60° relative to the ecliptic plane
+    this.galaxyGroup.rotation.set(1.02, 0.28, -0.35);
     this.galaxyGroup.add(pts);
     this.disposables.push(geo, mat);
   }
 
   private buildSagittariusA(): void {
-    const horizonRadius = 1.8e8;
+    const horizonRadius = 1.8e9;
     const innerRing = horizonRadius * 1.45;
     const outerRing = horizonRadius * 7.8;
 
-    // Pure pitch-black event horizon sphere with logarithmic depth support
     const horizonGeo = new THREE.SphereGeometry(horizonRadius, 36, 28);
     const horizonMat = new THREE.ShaderMaterial({
       vertexShader: /* glsl */ `
@@ -594,18 +840,22 @@ export class GalaxyLayer implements UniverseSceneLayer {
     const horizonMesh = new THREE.Mesh(horizonGeo, horizonMat);
     this.sgrPickMesh = horizonMesh;
 
-    // Tilted HDR glowing accretion disk
     const diskGeo = new THREE.RingGeometry(innerRing, outerRing, 96, 2);
     const diskMat = new THREE.ShaderMaterial({
       uniforms: {
+        uAtlas: { value: this.atlas.texture },
         uTime: { value: 0 },
         uInner: { value: innerRing },
         uOuter: { value: outerRing },
+        uAsciiIntensity: { value: this.asciiIntensity },
+        uDpr: { value: 1 },
+        uCellSizeCss: { value: new THREE.Vector2(5.5, 8.5) },
       },
       vertexShader: ACCRETION_VERT,
       fragmentShader: ACCRETION_FRAG,
       transparent: true,
       depthWrite: false,
+      depthTest: true,
       blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
     });
@@ -614,13 +864,13 @@ export class GalaxyLayer implements UniverseSceneLayer {
     diskMesh.rotation.x = Math.PI * 0.42;
     diskMesh.rotation.y = 0.25;
 
-    // Gravitational photon halo ring perpendicular to camera sightline look
     const haloGeo = new THREE.RingGeometry(horizonRadius * 1.12, horizonRadius * 2.15, 72);
     const haloMat = new THREE.MeshBasicMaterial({
       color: new THREE.Color(1.45, 1.12, 0.72),
       transparent: true,
-      opacity: 0.32,
+      opacity: 0.30,
       depthWrite: false,
+      depthTest: true,
       blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
     });
@@ -637,7 +887,6 @@ export class GalaxyLayer implements UniverseSceneLayer {
     const pickMat = new THREE.MeshBasicMaterial({ visible: false });
     this.disposables.push(planeGeo, pickGeo, pickMat);
 
-    // 5 cross-oriented planes per nebula create genuine volumetric parallax when flying inside
     const orientations: ReadonlyArray<[number, number, number]> = [
       [0, 0, 0],
       [Math.PI * 0.5, 0, 0.4],
@@ -659,17 +908,22 @@ export class GalaxyLayer implements UniverseSceneLayer {
       for (let p = 0; p < orientations.length; p++) {
         const mat = new THREE.ShaderMaterial({
           uniforms: {
+            uAtlas: { value: this.atlas.texture },
             uCoreColor: { value: new THREE.Color(pal.coreColor) },
             uOuterColor: { value: new THREE.Color(pal.outerColor) },
             uAccentColor: { value: new THREE.Color(pal.accentColor) },
             uTime: { value: 0 },
             uSeed: { value: (nIdx + 1) * 3.7 + p * 1.9 },
             uOpacity: { value: 0.55 },
+            uAsciiIntensity: { value: this.asciiIntensity },
+            uDpr: { value: 1 },
+            uCellSizeCss: { value: new THREE.Vector2(5.5, 8.5) },
           },
           vertexShader: NEBULA_VERT,
           fragmentShader: NEBULA_FRAG,
           transparent: true,
           depthWrite: false,
+          depthTest: true,
           blending: THREE.AdditiveBlending,
           side: THREE.DoubleSide,
         });
@@ -683,13 +937,13 @@ export class GalaxyLayer implements UniverseSceneLayer {
         this.disposables.push(mat);
       }
 
-      // Embedded young HDR O/B stars inside each nebula core
-      const starCount = 34;
+      const starCount = 36;
       const sPos = new Float32Array(starCount * 3);
       const sCol = new Float32Array(starCount * 3);
       const sSize = new Float32Array(starCount);
       const sPhase = new Float32Array(starCount);
       const sHdr = new Float32Array(starCount);
+      const sGlyph = new Float32Array(starCount);
       const accent = new THREE.Color(pal.accentColor);
       for (let i = 0; i < starCount; i++) {
         const a = hashFloat(nIdx * 100 + i * 7) * Math.PI * 2;
@@ -701,9 +955,10 @@ export class GalaxyLayer implements UniverseSceneLayer {
         sCol[i * 3] = accent.r;
         sCol[i * 3 + 1] = accent.g;
         sCol[i * 3 + 2] = accent.b;
-        sSize[i] = 2.4 + hashFloat(nIdx * 100 + i * 29) * 3.8;
+        sSize[i] = 5.0 + hashFloat(nIdx * 100 + i * 29) * 5.8;
         sPhase[i] = hashFloat(nIdx * 100 + i * 41);
         sHdr[i] = 1.25 + hashFloat(nIdx * 100 + i * 53) * 0.55;
+        sGlyph[i] = 2 + Math.floor(hashFloat(nIdx * 100 + i * 67) * (STAR_GLYPH_COUNT - 2));
       }
       const sGeo = new THREE.BufferGeometry();
       sGeo.setAttribute('position', new THREE.BufferAttribute(sPos, 3));
@@ -711,17 +966,21 @@ export class GalaxyLayer implements UniverseSceneLayer {
       sGeo.setAttribute('aSize', new THREE.BufferAttribute(sSize, 1));
       sGeo.setAttribute('aPhase', new THREE.BufferAttribute(sPhase, 1));
       sGeo.setAttribute('aHdr', new THREE.BufferAttribute(sHdr, 1));
+      sGeo.setAttribute('aGlyph', new THREE.BufferAttribute(sGlyph, 1));
       const sMat = new THREE.ShaderMaterial({
         uniforms: {
+          uSpriteSheet: { value: this.starSprites.texture },
           uTime: { value: 0 },
           uPixelRatio: { value: 1 },
           uOpacity: { value: 0.75 },
+          uAsciiIntensity: { value: this.asciiIntensity },
         },
         vertexShader: STAR_VERT,
         fragmentShader: STAR_FRAG,
         vertexColors: true,
         transparent: true,
         depthWrite: false,
+        depthTest: true,
         blending: THREE.AdditiveBlending,
       });
       const cluster = new THREE.Points(sGeo, sMat);
@@ -738,6 +997,7 @@ export class GalaxyLayer implements UniverseSceneLayer {
         group: nebGrp,
         pickMesh,
         materials: [...materials],
+        starMat: sMat,
         worldPos: { ...def.worldPos },
         radiusKm: def.radiusKm,
       });

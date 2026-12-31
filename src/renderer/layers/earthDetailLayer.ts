@@ -16,6 +16,7 @@ import {
   EARTH_TILE_BUDGET_MOBILE,
   EARTH_TILE_CACHE_CAPACITY_DESKTOP,
   EARTH_TILE_CACHE_CAPACITY_MOBILE,
+  EARTH_TILE_RADIUS_SCALE,
   EarthTileLruCache,
   computeAtmosphericDiveMix,
   getEoxTileUrl,
@@ -187,7 +188,7 @@ export class EarthDetailLayer implements UniverseSceneLayer {
       this.disposeTileEntry(entry);
     });
 
-    this.earthPivot.scale.setScalar(EARTH_RADIUS_KM);
+    this.earthPivot.scale.setScalar(EARTH_RADIUS_KM * EARTH_TILE_RADIUS_SCALE);
     this.earthPivot.rotation.z = EARTH_AXIAL_TILT_RAD;
     this.earthPivot.add(this.tileGroup);
     this.group.add(this.earthPivot);
@@ -253,7 +254,8 @@ export class EarthDetailLayer implements UniverseSceneLayer {
     this.tmpCamLocal.set(-rel.x, -rel.y, -rel.z).applyQuaternion(this.tmpInvQuat).normalize();
 
     const vw = ctx.viewportWidth ?? (typeof window !== 'undefined' ? window.innerWidth : 1280);
-    const cellCss = getResponsiveCellSizeCss(vw);
+    const dpr = ctx.dpr ?? 1.0;
+    const cellCss = getResponsiveCellSizeCss(vw, dpr);
     const mobileNow = vw < 640;
     const budget = mobileNow ? EARTH_TILE_BUDGET_MOBILE : EARTH_TILE_BUDGET_DESKTOP;
 
@@ -271,7 +273,6 @@ export class EarthDetailLayer implements UniverseSceneLayer {
     }
 
     // Update shader uniforms on currently visible tile meshes
-    const dpr = ctx.dpr ?? 1.0;
     for (const entry of this.cache.values()) {
       if (!entry.mesh.visible) continue;
       const u = entry.handle.uniforms;
@@ -280,6 +281,7 @@ export class EarthDetailLayer implements UniverseSceneLayer {
       u.uDpr.value = dpr;
       u.uCellSizeCss.value.set(cellCss.widthCss, cellCss.heightCss);
       u.uCellScale.value = dive.cellScale;
+      u.uAltitudeKm.value = altitudeKm;
       u.uElevationScale.value = dive.elevationScale;
       u.uOpacity.value = dive.detailMix;
     }
@@ -369,7 +371,8 @@ export class EarthDetailLayer implements UniverseSceneLayer {
     });
 
     const mesh = new THREE.Mesh(geometry, handle.material);
-    mesh.frustumCulled = true;
+    // Floating-Origin shifted patches must never be frustum-culled prematurely at 12k–23k km
+    mesh.frustumCulled = false;
     mesh.renderOrder = 2 + coord.z;
     this.tileGroup.add(mesh);
 

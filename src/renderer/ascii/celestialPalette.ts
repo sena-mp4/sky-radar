@@ -1,9 +1,6 @@
 /**
  * Unified "Obsidian & Starlight" nocturnal ASCII color palette for all planets,
- * moons, rings, asteroids, clouds, and nebulae.
- * Every raw planetary texture is luminance-remapped (with subtle chroma preservation)
- * onto its 3-stop nocturnal ramp so surfaces remain recognizable while sharing one
- * cohesive obsidian-void aesthetic without muddy olive/brown cell mosaics.
+ * dwarf planets, moons, exoplanets, rings, asteroids, clouds, beacons, and nebulae.
  */
 
 export const NOCTURNAL_VOID_HEX = '#030508';
@@ -43,6 +40,16 @@ export const CELESTIAL_PALETTES: Readonly<Record<string, CelestialPalette>> = {
     midTint: '#8b9aa8',
     highlightTint: '#e4edf5',
   },
+  phobos: {
+    shadowTint: '#24201c',
+    midTint: '#7a6c60',
+    highlightTint: '#cfc3b6',
+  },
+  deimos: {
+    shadowTint: '#24201c',
+    midTint: '#85776a',
+    highlightTint: '#d9cdc0',
+  },
   mercury: {
     shadowTint: '#232933',
     midTint: '#8b9aa8',
@@ -73,9 +80,9 @@ export const CELESTIAL_PALETTES: Readonly<Record<string, CelestialPalette>> = {
     atmosphereColor: '#bda77b',
   },
   'saturn-ring': {
-    shadowTint: '#2b261e',
-    midTint: '#a89368',
-    highlightTint: '#ede4ce',
+    shadowTint: '#4d412d',
+    midTint: '#ccb382',
+    highlightTint: '#f5ecd4',
   },
   uranus: {
     shadowTint: '#102b36',
@@ -83,11 +90,46 @@ export const CELESTIAL_PALETTES: Readonly<Record<string, CelestialPalette>> = {
     highlightTint: '#c4ebf5',
     atmosphereColor: '#6cb3c7',
   },
+  'uranus-ring': {
+    shadowTint: '#193b47',
+    midTint: '#62a4b8',
+    highlightTint: '#bfe8f2',
+  },
   neptune: {
     shadowTint: '#121e3d',
     midTint: '#4d6fb5',
     highlightTint: '#bdd6f7',
     atmosphereColor: '#567bc2',
+  },
+  ceres: {
+    shadowTint: '#20242c',
+    midTint: '#788290',
+    highlightTint: '#cfd8e3',
+  },
+  pluto: {
+    shadowTint: '#2b2420',
+    midTint: '#9e8a7a',
+    highlightTint: '#e8dfd5',
+  },
+  haumea: {
+    shadowTint: '#212933',
+    midTint: '#8da1b5',
+    highlightTint: '#e3edf7',
+  },
+  makemake: {
+    shadowTint: '#362119',
+    midTint: '#9e684f',
+    highlightTint: '#e3bda6',
+  },
+  eris: {
+    shadowTint: '#202733',
+    midTint: '#8c9eb5',
+    highlightTint: '#e1ebf5',
+  },
+  charon: {
+    shadowTint: '#24262b',
+    midTint: '#767e8a',
+    highlightTint: '#cdd6e0',
   },
   io: {
     shadowTint: '#382c18',
@@ -108,6 +150,82 @@ export const CELESTIAL_PALETTES: Readonly<Record<string, CelestialPalette>> = {
     shadowTint: '#202329',
     midTint: '#666f7d',
     highlightTint: '#c8d0da',
+  },
+  enceladus: {
+    shadowTint: '#192b36',
+    midTint: '#88b4c9',
+    highlightTint: '#e8f6fc',
+  },
+  titan: {
+    shadowTint: '#362614',
+    midTint: '#b08245',
+    highlightTint: '#ecd19c',
+    atmosphereColor: '#c2904a',
+  },
+  triton: {
+    shadowTint: '#1d2733',
+    midTint: '#7c94ad',
+    highlightTint: '#dce8f5',
+  },
+  // Confirmed Exoplanets
+  'proxima-b': {
+    shadowTint: '#361f1a',
+    midTint: '#a3644d',
+    highlightTint: '#e6c4b0',
+    atmosphereColor: '#b56e52',
+  },
+  'trappist-1e': {
+    shadowTint: '#122a3a',
+    midTint: '#4888ab',
+    highlightTint: '#cae8f5',
+    oceanMidTint: '#3f7fa6',
+    oceanHighlightTint: '#bce3f5',
+    atmosphereColor: '#569ec2',
+  },
+  'kepler-186f': {
+    shadowTint: '#361a19',
+    midTint: '#9e4e40',
+    highlightTint: '#e3b5a6',
+    atmosphereColor: '#b35c49',
+  },
+  'kepler-452b': {
+    shadowTint: '#16302a',
+    midTint: '#569182',
+    highlightTint: '#cfe8df',
+    oceanMidTint: '#47849e',
+    oceanHighlightTint: '#bfe3ed',
+    atmosphereColor: '#5da696',
+  },
+  '55-cancri-e': {
+    shadowTint: '#3b150e',
+    midTint: '#cf5227',
+    highlightTint: '#ffd08a',
+    atmosphereColor: '#d9632b',
+  },
+  'hd-189733-b': {
+    shadowTint: '#0d1d45',
+    midTint: '#3165c4',
+    highlightTint: '#a8cdfa',
+    atmosphereColor: '#3f78db',
+  },
+  'k2-18-b': {
+    shadowTint: '#102838',
+    midTint: '#428aa6',
+    highlightTint: '#c2e6f2',
+    oceanMidTint: '#387e99',
+    oceanHighlightTint: '#b8e0ed',
+    atmosphereColor: '#4c9eb8',
+  },
+  '51-pegasi-b': {
+    shadowTint: '#362314',
+    midTint: '#b87f44',
+    highlightTint: '#f0cfa0',
+    atmosphereColor: '#c98e4e',
+  },
+  beacon: {
+    shadowTint: '#161e29',
+    midTint: '#8a7246',
+    highlightTint: '#f2d394',
   },
   asteroid: {
     shadowTint: '#222730',
@@ -171,11 +289,6 @@ function clamp01(v: number): number {
   return v < 0 ? 0 : v > 1 ? 1 : v;
 }
 
-/**
- * Pure CPU equivalent of the shader's `gradeToCelestialPalette` ramp mapper.
- * Maps raw photographic albedo onto the body's 3-stop nocturnal palette while
- * keeping subtle chroma nuance so storms, deserts, oceans, and ice stay readable.
- */
 export function gradeToCelestialPalette(
   rawRgb: readonly [number, number, number],
   palette: CelestialPalette,
@@ -203,7 +316,6 @@ export function gradeToCelestialPalette(
           lerp(mid[2], hi[2], (lum - 0.5) * 2.0),
         ];
 
-  // Blend in tiny fraction of original relative hue (14%) to preserve recognizable storms/ice caps
   const chromaKeep = isOcean ? 0.08 : 0.14;
   return [
     clamp01(lerp(graded[0], rawRgb[0] * 0.88 + graded[0] * 0.12, chromaKeep)),
@@ -212,7 +324,6 @@ export function gradeToCelestialPalette(
   ];
 }
 
-/** Shared GLSL snippet for 3-stop nocturnal palette grading inside custom shaders. */
 export const CELESTIAL_PALETTE_GLSL = /* glsl */ `
 vec3 gradeToCelestialPalette(
   vec3 rawColor,
@@ -233,7 +344,6 @@ vec3 gradeToCelestialPalette(
     ? mix(oceanShadowTint, oceanMidTint, t * 2.0)
     : mix(oceanMidTint, oceanHighlightTint, (t - 0.5) * 2.0);
   vec3 ramp = mix(landCol, oceanCol, oceanMask);
-  // Subtle chroma preservation keeps ice caps, Sahara/storm contrast legible without muddy brown boxes
   float keep = mix(0.14, 0.08, oceanMask);
   return mix(ramp, rawColor * 0.88 + ramp * 0.12, keep);
 }

@@ -77,4 +77,29 @@ describe('CelestialRegistry & CosmicClock', () => {
     clock.advance(0.2);
     expect(clock.getTimeMs()).toBe(pausedAt);
   });
+
+  it('registers all 8 planets, 5 dwarfs, 11 moons, 6 iconic stars, 8 exoplanets, 5 nebulae beyond 100x Pluto', () => {
+    const registry = new CelestialRegistry();
+    registry.update(new Date('2026-12-30T12:00:00Z'));
+
+    expect(registry.getByKind('planet')).toHaveLength(8);
+    expect(registry.getByKind('dwarf')).toHaveLength(5);
+    expect(registry.getByKind('moon').length).toBeGreaterThanOrEqual(10);
+    expect(registry.getByKind('star').length).toBeGreaterThanOrEqual(7); // Sun + 6 iconic
+    expect(registry.getByKind('exoplanet')).toHaveLength(8);
+    expect(registry.getNebulae()).toHaveLength(5);
+
+    const pluto = registry.getBody('pluto')!;
+    const plutoOrbit = Math.max(pluto.distanceFromSunKm, 39.48 * KM_PER_AU);
+    const sgrA = registry.getBody('sgr-a')!;
+    expect(sgrA.distanceFromSunKm).toBeGreaterThan(plutoOrbit * 100);
+
+    for (const neb of registry.getNebulae()) {
+      expect(neb.distanceFromSunKm).toBeGreaterThan(plutoOrbit * 100);
+    }
+    for (const exo of registry.getByKind('exoplanet')) {
+      expect(exo.distanceFromSunKm).toBeGreaterThan(plutoOrbit * 100);
+      expect(exo.def.archetype).toBeDefined();
+    }
+  });
 });

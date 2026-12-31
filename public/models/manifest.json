@@ -3,30 +3,58 @@
   "models": {
     "issStation": {
       "url": "./models/iss-station.glb",
-      "label": "Estação Espacial Internacional (ISS)",
-      "description": "Modelo CAD Sculta com módulos pressurizados, cúpula, treliça principal, 8 painéis solares e radiadores térmicos.",
+      "label": "International Space Station (ISS)",
+      "description": "Sculta CAD model with pressurized modules, cupola, main truss, 8 solar arrays, and thermal radiators.",
       "material": "cockpitHull",
       "scale": 1
     },
     "deepSpaceProbe": {
       "url": "./models/deep-space-probe.glb",
-      "label": "Sonda de Espaço Profundo",
-      "description": "Modelo CAD Sculta com barramento hexagonal em folha dourada MLI, antena parabólica HGA, asas solares, telescópio óptico e mastro magnetômetro.",
+      "label": "Deep Space Probe",
+      "description": "Sculta CAD model with hexagonal MLI gold bus, HGA parabolic dish, solar wings, optical telescope, and magnetometer boom.",
       "material": "cockpitHull",
       "scale": 1
     },
     "observatoryDome": {
       "url": "./models/observatory-dome.glb",
-      "label": "Observatório Astronômico",
-      "description": "Modelo CAD Sculta com base de concreto, tambor cilíndrico com pilastras, cúpula metálica com fenda aberta, telescópio interno e antena de telemetria.",
+      "label": "Astronomical Observatory",
+      "description": "Sculta CAD model with concrete plinth, cylindrical drum, metallic slit dome, telescope tube, and telemetry dish.",
       "material": "ceramicPanel",
       "scale": 1
     },
     "explorerStarship": {
       "url": "./models/explorer-starship.glb",
-      "label": "Nave Exploradora Valkyrie-IX",
-      "description": "Modelo CAD Sculta da nave exploradora em terceira pessoa com fuselagem em marfim cerâmico, canopy panorâmico, asas em delta enflechadas, estabilizadores duplos, antena dorsal e três propulsores iônicos.",
+      "label": "Valkyrie-IX Explorer Starship",
+      "description": "Sculta CAD model explorer craft with ceramic ivory hull, panoramic canopy, swept delta wings, twin stabilizers, and triple ion thrusters.",
       "material": "cockpitHull",
+      "scale": 1
+    },
+    "asteroidMonolith": {
+      "url": "./models/asteroid-monolith.glb",
+      "label": "Faceted Monolith Asteroid",
+      "description": "Watertight Sculta basalt space rock with angular ridges and carved impact craters.",
+      "material": "asciiRock",
+      "scale": 1
+    },
+    "asteroidCratered": {
+      "url": "./models/asteroid-cratered.glb",
+      "label": "Cratered Carbonaceous Asteroid",
+      "description": "Watertight Sculta carbonaceous asteroid with irregular lobe and six deep impact craters.",
+      "material": "asciiRock",
+      "scale": 1
+    },
+    "asteroidShard": {
+      "url": "./models/asteroid-shard.glb",
+      "label": "Metallic Basalt Shard NEO",
+      "description": "Watertight Sculta elongated NEO shard with tapered ends and sheared slab facets.",
+      "material": "asciiRock",
+      "scale": 1
+    },
+    "surfaceBeacon": {
+      "url": "./models/surface-beacon.glb",
+      "label": "Obsidian Surface Beacon",
+      "description": "Watertight Sculta obsidian-and-brass landing monolith beacon deployed on Moon and Mars.",
+      "material": "asciiBeacon",
       "scale": 1
     }
   }
